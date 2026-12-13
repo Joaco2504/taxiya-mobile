@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
@@ -1175,6 +1178,138 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.text('Ingresando...'), findsOneWidget);
         expect(find.byIcon(Icons.local_taxi_rounded), findsOneWidget);
+      },
+    );
+
+    test(
+      'UX-2: TaxiyaDirectionsService, GPS live status, navigation URI & hourly heat breakdown',
+      () async {
+        const origin = GeoPoint(lat: -27.6514, lng: -67.0286);
+        const dest = GeoPoint(lat: -27.6480, lng: -67.0240);
+
+        final mockClient = MockClient((http.Request req) async {
+          expect(req.url.host, 'api.mapbox.com');
+          expect(req.url.path, contains('/directions/v5/mapbox/driving/'));
+          expect(req.url.queryParameters['geometries'], 'geojson');
+          expect(req.url.queryParameters['overview'], 'full');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'routes': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'distance': 1520.0,
+                  'duration': 210.0,
+                  'geometry': <String, dynamic>{
+                    'type': 'LineString',
+                    'coordinates': <List<double>>[
+                      <double>[-67.0286, -27.6514],
+                      <double>[-67.0260, -27.6495],
+                      <double>[-67.0240, -27.6480],
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        });
+
+        final svc = TaxiyaDirectionsService(
+          client: mockClient,
+          accessTokenOverride: 'test-token-mapbox',
+        );
+        final route = await svc.fetchDrivingRoute(
+          origin: origin,
+          destination: dest,
+        );
+        expect(route.isFallbackStraightLine, isFalse);
+        expect(route.points.length, 3);
+        expect(route.distanceKm, closeTo(1.52, 0.01));
+        expect(route.durationMinutes, closeTo(3.5, 0.01));
+        expect(route.distanceLabel, '1.5 km');
+        expect(route.etaLabel, '~4 min');
+
+        final failingSvc = TaxiyaDirectionsService(
+          client: MockClient((_) async => http.Response('err', 503)),
+          accessTokenOverride: 'test-token-mapbox',
+        );
+        final fallback = await failingSvc.fetchDrivingRoute(
+          origin: origin,
+          destination: dest,
+        );
+        expect(fallback.isFallbackStraightLine, isTrue);
+        expect(fallback.points.length, 2);
+        expect(fallback.distanceKm, greaterThan(0.3));
+
+        final now = DateTime(2026, 12, 13, 15, 0, 30);
+        expect(
+          TaxiyaDateUtils.driverGpsStatusLabel(
+            now.subtract(const Duration(seconds: 8)),
+            now: now,
+          ),
+          'GPS activo en vivo',
+        );
+        expect(
+          TaxiyaDateUtils.driverGpsStatusLabel(
+            now.subtract(const Duration(seconds: 40)),
+            now: now,
+          ),
+          'Hace 40 s',
+        );
+
+        final navUri = TaxiyaExternalLauncher.buildExternalNavigationUri(
+          target: dest,
+        );
+        expect(navUri.host, 'www.google.com');
+        expect(navUri.queryParameters['destination'], '-27.648,-67.024');
+
+        final analytics = DriverHeatAnalytics.fromTrips(
+          trips: <Trip>[
+            Trip(
+              id: 't-h1',
+              passengerId: 'p1',
+              driverId: 'd1',
+              localityId: 'belen',
+              status: TripStatus.completed,
+              originAddress: 'Plaza Belén',
+              originPoint: origin,
+              destAddress: 'Terminal',
+              destPoint: dest,
+              isRoundTrip: false,
+              waitMinutes: null,
+              scheduledFor: null,
+              cancelReason: null,
+              cancelledBy: null,
+              acceptedAt: null,
+              startedAt: null,
+              completedAt: null,
+              createdAt: DateTime(2026, 12, 13, 14, 15),
+            ),
+            Trip(
+              id: 't-h2',
+              passengerId: 'p2',
+              driverId: 'd1',
+              localityId: 'belen',
+              status: TripStatus.completed,
+              originAddress: 'Plaza Belén',
+              originPoint: origin,
+              destAddress: 'Hospital',
+              destPoint: dest,
+              isRoundTrip: false,
+              waitMinutes: null,
+              scheduledFor: null,
+              cancelReason: null,
+              cancelledBy: null,
+              acceptedAt: null,
+              startedAt: null,
+              completedAt: null,
+              createdAt: DateTime(2026, 12, 13, 14, 40),
+            ),
+          ],
+          landmarks: const <Landmark>[],
+        );
+        expect(analytics.tripCountForHour(14), 2);
+        expect(analytics.tripCountForHour(9), 0);
+        expect(analytics.zonesForHour(14).first.label, 'Plaza Belén');
       },
     );
   });

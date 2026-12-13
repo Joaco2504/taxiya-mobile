@@ -42,6 +42,7 @@ class TaxiyaHelpGuideScreen extends ConsumerStatefulWidget {
     required this.faqItems,
     required this.ticketCategories,
     this.activeTripId,
+    this.topBanner,
   });
 
   final Profile profile;
@@ -51,6 +52,7 @@ class TaxiyaHelpGuideScreen extends ConsumerStatefulWidget {
   final List<TaxiyaFaqItemData> faqItems;
   final List<String> ticketCategories;
   final String? activeTripId;
+  final Widget? topBanner;
 
   @override
   ConsumerState<TaxiyaHelpGuideScreen> createState() =>
@@ -166,6 +168,10 @@ class _TaxiyaHelpGuideScreenState extends ConsumerState<TaxiyaHelpGuideScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (widget.topBanner != null) ...[
+            widget.topBanner!,
+            const SizedBox(height: 16),
+          ],
           Text(
             'Cómo funciona TaxiYa (${widget.roleLabel})',
             style: theme.textTheme.titleMedium?.copyWith(

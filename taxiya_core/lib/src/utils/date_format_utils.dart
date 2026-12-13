@@ -42,4 +42,16 @@ abstract final class TaxiyaDateUtils {
     if (diff.inMinutes < 60) return 'Hace ${diff.inMinutes} min';
     return 'Hace ${diff.inHours} h';
   }
+
+  /// Etiqueta de frescura del GPS para la pantalla principal del chofer.
+  /// Devuelve `'GPS activo en vivo'` cuando la última lectura tiene menos de 15 segundos.
+  static String driverGpsStatusLabel(DateTime? timestamp, {DateTime? now}) {
+    if (timestamp == null) return 'Sin señal GPS';
+    final current = now ?? DateTime.now();
+    final diff = current.difference(timestamp.toLocal());
+    if (diff.inSeconds < 15) return 'GPS activo en vivo';
+    if (diff.inSeconds < 60) return 'Hace ${diff.inSeconds} s';
+    if (diff.inMinutes < 60) return 'Hace ${diff.inMinutes} min';
+    return 'Hace ${diff.inHours} h';
+  }
 }

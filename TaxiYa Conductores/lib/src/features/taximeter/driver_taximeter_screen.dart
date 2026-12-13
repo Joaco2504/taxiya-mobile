@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:taxiya_core/taxiya_core.dart';
@@ -5,6 +7,7 @@ import 'package:taxiya_core/taxiya_core.dart';
 import 'driver_taximeter_controller.dart';
 
 /// Taxímetro digital privado opcional (solo local en el teléfono del conductor).
+/// Estética de reloj/tablero digital de taxi de alto contraste.
 class DriverTaximeterScreen extends ConsumerStatefulWidget {
   const DriverTaximeterScreen({super.key});
 
@@ -27,9 +30,7 @@ class _DriverTaximeterScreenState extends ConsumerState<DriverTaximeterScreen> {
     super.dispose();
   }
 
-  void _syncInitialControllers(DriverTaximeterState state) {
-    if (_syncedControllers) return;
-    _syncedControllers = true;
+  void _syncControllers(DriverTaximeterState state) {
     _baseCtrl.text = _formatInputNumber(state.baseFareArs);
     _per100mCtrl.text = _formatInputNumber(state.per100mArs);
     _waitMinCtrl.text = _formatInputNumber(state.perWaitMinuteArs);
@@ -47,8 +48,85 @@ class _DriverTaximeterScreenState extends ConsumerState<DriverTaximeterScreen> {
     return double.tryParse(normalized) ?? 0.0;
   }
 
-  Future<void> _saveRates() async {
-    FocusScope.of(context).unfocus();
+  Future<void> _openRatesModal() async {
+    final current = ref.read(driverTaximeterProvider);
+    _syncControllers(current);
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetCtx) {
+        final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
+        final colors = sheetCtx.taxiyaColors;
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Valores de ordenanza local',
+                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Estos importes quedan guardados solo en tu teléfono y nunca se muestran al pasajero.',
+                  style: TextStyle(fontSize: 13, color: colors.textSecondary),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _baseCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: r'Bajada de bandera ($)',
+                    hintText: 'Ej: 1500',
+                    prefixIcon: Icon(Icons.flag_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _per100mCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: r'Ficha cada 100 metros ($)',
+                    hintText: 'Ej: 150',
+                    prefixIcon: Icon(Icons.straighten_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _waitMinCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: r'Minuto de espera ($)',
+                    hintText: 'Ej: 150',
+                    prefixIcon: Icon(Icons.hourglass_bottom_rounded),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(sheetCtx).pop(true),
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('Guardar tarifas locales'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (saved != true || !mounted) return;
     await ref
         .read(driverTaximeterProvider.notifier)
         .updateRates(
@@ -70,299 +148,394 @@ class _DriverTaximeterScreenState extends ConsumerState<DriverTaximeterScreen> {
     final meter = ref.watch(driverTaximeterProvider);
     final notifier = ref.read(driverTaximeterProvider.notifier);
     final colors = context.taxiyaColors;
-    final scheme = Theme.of(context).colorScheme;
-    _syncInitialControllers(meter);
+    if (!_syncedControllers) {
+      _syncedControllers = true;
+      _syncControllers(meter);
+    }
 
     final statusLabel = !meter.isRunning
-        ? 'Detenido'
-        : (meter.isPaused ? 'En pausa' : 'En marcha');
+        ? 'DETENIDO'
+        : (meter.isPaused ? 'EN PAUSA' : 'EN MARCHA');
     final statusColor = !meter.isRunning
-        ? colors.textSecondary
-        : (meter.isPaused ? colors.warning : colors.success);
+        ? const Color(0xFF94A3B8)
+        : (meter.isPaused
+              ? TaxiyaColors.darkWarning
+              : TaxiyaColors.darkSuccess);
+
+    final hasConfiguredRates =
+        meter.baseFareArs > 0 ||
+        meter.per100mArs > 0 ||
+        meter.perWaitMinuteArs > 0;
+    final canReset =
+        meter.isRunning ||
+        meter.isPaused ||
+        meter.distanceMeters > 0 ||
+        meter.elapsedSeconds > 0;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Taxímetro de referencia')),
+      appBar: AppBar(
+        title: const Text('Taxímetro de referencia'),
+        actions: [
+          IconButton(
+            tooltip: 'Configurar tarifas locales',
+            icon: const Icon(Icons.settings_rounded),
+            onPressed: () => unawaited(_openRatesModal()),
+          ),
+        ],
+      ),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.warning.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.warning, width: 1.5),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info_outline_rounded, color: colors.warning),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Herramienta referencial de uso interno. Respetá las tarifas oficiales vigentes de tu municipio',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: colors.warning,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.warning.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            statusLabel,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: statusColor,
-                            ),
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          DriverTaximeterState.formatDuration(
-                            meter.elapsedSeconds,
-                          ),
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ],
+                    Icon(
+                      Icons.info_outline_rounded,
+                      color: colors.warning,
+                      size: 20,
                     ),
-                    const SizedBox(height: 14),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Text(
-                        DriverTaximeterState.formatArs(meter.totalArs),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 44,
-                          fontWeight: FontWeight.w900,
-                          color: scheme.primary,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _MeterMetricBox(
-                            label: 'Recorrido y fichas',
-                            value:
-                                '${(meter.distanceMeters / 1000).toStringAsFixed(2)} km · ${meter.fichasCount} fichas',
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _MeterMetricBox(
-                            label: 'Espera acumulada',
-                            value: DriverTaximeterState.formatDuration(
-                              meter.waitSeconds,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (meter.lastError != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        meter.lastError!,
+                        'Herramienta referencial de uso interno. Respetá las tarifas oficiales vigentes de tu municipio',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                           color: colors.warning,
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    if (!meter.isRunning)
-                      FilledButton.icon(
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B0F19),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: const Color(0xFF263147),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.24),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: statusColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    statusLabel,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.8,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Spacer(),
+                            Icon(
+                              Icons.schedule_rounded,
+                              size: 16,
+                              color: const Color(0xFF94A3B8),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              DriverTaximeterState.formatDuration(
+                                meter.elapsedSeconds,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFF1F5F9),
+                                fontFeatures: <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 22),
+                        const Text(
+                          'IMPORTE REFERENCIAL',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 11.5,
+                            letterSpacing: 1.4,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            DriverTaximeterState.formatArs(meter.totalArs),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 54,
+                              fontWeight: FontWeight.w900,
+                              color: TaxiyaColors.darkPrimary,
+                              letterSpacing: 0.6,
+                              fontFeatures: <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _DigitalTelemetryTile(
+                                label: 'RECORRIDO / FICHAS',
+                                primaryValue:
+                                    '${(meter.distanceMeters / 1000).toStringAsFixed(2)} km',
+                                secondaryValue: '${meter.fichasCount} fichas',
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _DigitalTelemetryTile(
+                                label: 'TIEMPO DE ESPERA',
+                                primaryValue:
+                                    DriverTaximeterState.formatDuration(
+                                      meter.waitSeconds,
+                                    ),
+                                secondaryValue: meter.isWaitingManual
+                                    ? 'Contando espera'
+                                    : '${meter.billableWaitMinutes} min cobrables',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (meter.lastError != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            meter.lastError!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: TaxiyaColors.darkWarning,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => unawaited(_openRatesModal()),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF151C2C),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.tune_rounded,
+                                  size: 17,
+                                  color: Color(0xFF94A3B8),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    hasConfiguredRates
+                                        ? 'Bajada ${_formatInputNumber(meter.baseFareArs)} · 100m ${_formatInputNumber(meter.per100mArs)} · Espera ${_formatInputNumber(meter.perWaitMinuteArs)}/m'
+                                        : 'Tocá acá o el engranaje para cargar tarifas locales',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFFCBD5E1),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (meter.isRunning && !meter.isPaused) ...[
+                Align(
+                  alignment: Alignment.center,
+                  child: FilterChip(
+                    selected: meter.isWaitingManual,
+                    label: const Text('Contar espera'),
+                    avatar: const Icon(Icons.hourglass_bottom_rounded, size: 18),
+                    onSelected: (_) => notifier.toggleManualWait(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              SizedBox(
+                height: 56,
+                child: !meter.isRunning
+                    ? FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: colors.success,
                           foregroundColor: Colors.white,
+                          minimumSize: const Size(double.infinity, 56),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                         ),
                         onPressed: () => notifier.start(),
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: const Text('Iniciar conteo'),
                       )
-                    else if (meter.isPaused)
-                      FilledButton.icon(
+                    : meter.isPaused
+                    ? FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: colors.success,
                           foregroundColor: Colors.white,
+                          minimumSize: const Size(double.infinity, 56),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                         ),
                         onPressed: () => notifier.resume(),
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: const Text('Reanudar conteo'),
                       )
-                    else
-                      FilledButton.icon(
+                    : FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: colors.warning,
                           foregroundColor: Colors.white,
+                          minimumSize: const Size(double.infinity, 56),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                         ),
                         onPressed: notifier.pause,
                         icon: const Icon(Icons.pause_rounded),
                         label: const Text('Pausar conteo'),
                       ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        if (meter.isRunning && !meter.isPaused) ...[
-                          Expanded(
-                            child: FilterChip(
-                              selected: meter.isWaitingManual,
-                              label: const Text('Contar espera'),
-                              avatar: const Icon(
-                                Icons.hourglass_bottom_rounded,
-                                size: 17,
-                              ),
-                              onSelected: (_) => notifier.toggleManualWait(),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                        ],
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed:
-                                (meter.isRunning ||
-                                    meter.isPaused ||
-                                    meter.distanceMeters > 0 ||
-                                    meter.elapsedSeconds > 0)
-                                ? notifier.reset
-                                : null,
-                            icon: const Icon(Icons.restart_alt_rounded),
-                            label: const Text('Reiniciar'),
-                          ),
-                        ),
-                      ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 56,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 56),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                  ],
+                  ),
+                  onPressed: canReset ? notifier.reset : null,
+                  icon: const Icon(Icons.restart_alt_rounded),
+                  label: const Text('Reiniciar'),
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Valores de ordenanza local',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Estos importes quedan guardados solo en tu teléfono y nunca se muestran al pasajero.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _baseCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: r'Bajada de bandera ($)',
-                        hintText: 'Ej: 1500',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _per100mCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: r'Ficha / cuadra cada 100 metros ($)',
-                        hintText: 'Ej: 150',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _waitMinCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: r'Minuto de espera ($)',
-                        hintText: 'Ej: 150',
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    OutlinedButton.icon(
-                      onPressed: _saveRates,
-                      icon: const Icon(Icons.save_outlined),
-                      label: const Text('Guardar tarifas locales'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _MeterMetricBox extends StatelessWidget {
-  const _MeterMetricBox({required this.label, required this.value});
+class _DigitalTelemetryTile extends StatelessWidget {
+  const _DigitalTelemetryTile({
+    required this.label,
+    required this.primaryValue,
+    required this.secondaryValue,
+  });
 
   final String label;
-  final String value;
+  final String primaryValue;
+  final String secondaryValue;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.taxiyaColors;
-    final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: colors.border),
+        color: const Color(0xFF151C2C),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 11.5, color: colors.textSecondary),
+            style: const TextStyle(
+              fontSize: 10.5,
+              letterSpacing: 0.8,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF94A3B8),
+            ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 6),
           Text(
-            value,
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+            primaryValue,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFFF1F5F9),
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            secondaryValue,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF38BDF8),
+            ),
           ),
         ],
       ),

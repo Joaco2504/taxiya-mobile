@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
-/// Abre "Ayuda y guía de uso" con tarjetas y preguntas pensadas para el taxista.
+import '../onboarding/driver_welcome_onboarding_screen.dart';
+
+/// Abre "Ayuda y guía de uso" con guía inicial de 4 pasos, tarjetas y preguntas frecuentes del conductor.
 Future<void> openDriverHelpScreen({
   required BuildContext context,
   required Profile profile,
@@ -15,6 +17,7 @@ Future<void> openDriverHelpScreen({
         roleLabel: 'Chofer',
         localityName: localityName,
         activeTripId: activeTripId,
+        topBanner: const _ReplayWelcomeBanner(),
         guideCards: const <TaxiyaHelpGuideCardData>[
           TaxiyaHelpGuideCardData(
             stepLabel: 'Paso 1',
@@ -27,7 +30,7 @@ Future<void> openDriverHelpScreen({
             stepLabel: 'Paso 2',
             title: 'Tomá pedidos con un toque',
             description:
-                'Los viajes cercanos suenan y aparecen en pantalla. El primero que acepta toma el traslado.',
+                'Los viajes cercanos suenan, se leen en voz alta y trazan la ruta directa hasta el pasajero.',
             icon: Icons.notifications_active_rounded,
           ),
           TaxiyaHelpGuideCardData(
@@ -52,20 +55,37 @@ Future<void> openDriverHelpScreen({
                 'No. TaxiYa nunca descuenta porcentaje por tus viajes ni fija tarifas. Trabajás con reloj taxímetro o tarifa habilitada local.',
           ),
           TaxiyaFaqItemData(
+            question: '¿Para qué sirve el botón Ocupado (viaje de la calle)?',
+            answer:
+                'Si levantás un pasajero en la calle, activalo para pausar alertas de la app sin desconectarte ni perder el conteo de horas trabajadas. Al terminar lo desactivás con un toque.',
+          ),
+          TaxiyaFaqItemData(
+            question: '¿Cómo funciona el Taxímetro de referencia privado?',
+            answer:
+                'Calcula un importe referencial en tu teléfono según tu bajada de bandera, ficha cada 100 metros y espera configuradas. Es 100% privado, no se envía al pasajero ni al servidor.',
+          ),
+          TaxiyaFaqItemData(
+            question:
+                '¿Cómo activo o desactivo la lectura de pedidos en voz alta?',
+            answer:
+                'Entrá en Configuración y activá o apagá "Leer pedidos en voz alta". Podés probar cómo suena el anuncio antes de salir a trabajar.',
+          ),
+          TaxiyaFaqItemData(
+            question:
+                '¿Cómo funcionan los 6 niveles de insignias (Madera a Obsidiana)?',
+            answer:
+                'Las 5 categorías (Puntual, Favorito del Pueblo, Servicio Impecable, Turno Nocturno de 00:00 a 06:00 y Veterano Local) suben de Madera a Cobre, Plata, Oro, Diamante y Obsidiana. Suman hasta 8 segundos de prioridad, bordes destacados y estadísticas por zona.',
+          ),
+          TaxiyaFaqItemData(
             question:
                 '¿Qué pasa si acepto un viaje y no avanzo hacia el origen?',
             answer:
-                'A los 3 minutos sin acercarte suena un aviso preventivo y a los 4 minutos el pedido se libera automáticamente para otro móvil.',
+                'Con señal activa, a los 3 minutos sin acercarte suena un aviso preventivo y a los 4 minutos el pedido se libera para otro móvil. Si perdés 4G en camino, la liberación se pausa.',
           ),
           TaxiyaFaqItemData(
             question: '¿Cómo funciona la espera en viajes de ida y vuelta?',
             answer:
                 'Si la espera pedida es de 5 o 10 minutos, marcás En espera hasta emprender el regreso. Si supera los 10 minutos, elegís en pantalla si esperás o liberás el viaje para seguir trabajando.',
-          ),
-          TaxiyaFaqItemData(
-            question: '¿Qué beneficios dan las insignias y el Turno Nocturno?',
-            answer:
-                'Manteniendo buen puntaje, racha sin cancelaciones y viajes nocturnos (00:00 a 06:00), obtenés prioridad de 5 segundos al recibir pedidos, borde dorado en tu tarjeta y estadísticas de demanda.',
           ),
         ],
         ticketCategories: const <String>[
@@ -79,4 +99,75 @@ Future<void> openDriverHelpScreen({
       ),
     ),
   );
+}
+
+class _ReplayWelcomeBanner extends StatelessWidget {
+  const _ReplayWelcomeBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+
+    return Card(
+      elevation: 3,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => DriverWelcomeOnboardingScreen(
+                onFinished: () => Navigator.of(context).pop(),
+              ),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.slideshow_rounded,
+                  color: scheme.primary,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Ver guía inicial de 4 pasos',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Repasá mapa libre, pedidos por voz, taxímetro e insignias.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.chevron_right_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

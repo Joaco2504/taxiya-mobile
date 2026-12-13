@@ -1924,12 +1924,25 @@ class DriverHeatAnalytics {
     required this.topZones,
     required this.peakHours,
     required this.generatedAt,
+    this.zonesByHour = const <int, List<DriverDemandZoneStat>>{},
   });
 
   final int totalAnalyzedTrips;
   final List<DriverDemandZoneStat> topZones;
   final List<DriverHeatHourBucket> peakHours;
   final DateTime generatedAt;
+  final Map<int, List<DriverDemandZoneStat>> zonesByHour;
+
+  List<DriverDemandZoneStat> zonesForHour(int hour) =>
+      zonesByHour[hour] ?? const <DriverDemandZoneStat>[];
+
+  int tripCountForHour(int hour) {
+    var total = 0;
+    for (final z in zonesForHour(hour)) {
+      total += z.tripCount;
+    }
+    return total;
+  }
 
   factory DriverHeatAnalytics.fromTrips({
     required List<Trip> trips,
@@ -1944,6 +1957,9 @@ class DriverHeatAnalytics {
     final zoneCenter = <String, GeoPoint?>{};
     final zoneLatest = <String, DateTime?>{};
     final hourBuckets = <int, int>{0: 0, 4: 0, 8: 0, 12: 0, 16: 0, 20: 0};
+    final hourlyZoneCounts = <int, Map<String, int>>{};
+    final hourlyZoneCenter = <int, Map<String, GeoPoint?>>{};
+    final hourlyTotals = <int, int>{};
 
     for (final trip in validTrips) {
       var label = 'Zona céntrica';
@@ -1992,6 +2008,16 @@ class DriverHeatAnalytics {
         }
         final bucketHour = (tripTs.hour ~/ 4) * 4;
         hourBuckets[bucketHour] = (hourBuckets[bucketHour] ?? 0) + 1;
+
+        final h = tripTs.hour;
+        hourlyTotals[h] = (hourlyTotals[h] ?? 0) + 1;
+        final hCounts = hourlyZoneCounts.putIfAbsent(h, () => <String, int>{});
+        final hCenters = hourlyZoneCenter.putIfAbsent(
+          h,
+          () => <String, GeoPoint?>{},
+        );
+        hCounts[label] = (hCounts[label] ?? 0) + 1;
+        hCenters[label] ??= center;
       }
     }
 
@@ -2008,6 +2034,22 @@ class DriverHeatAnalytics {
         lastTripAt: zoneLatest[entry.key],
       );
     }).toList();
+
+    final zonesByHour = <int, List<DriverDemandZoneStat>>{};
+    for (final entry in hourlyZoneCounts.entries) {
+      final h = entry.key;
+      final hTotal = (hourlyTotals[h] ?? 1).clamp(1, 999999);
+      final sortedHour = entry.value.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      zonesByHour[h] = sortedHour.take(10).map((e) {
+        return DriverDemandZoneStat(
+          label: e.key,
+          tripCount: e.value,
+          shareRatio: (e.value / hTotal).clamp(0.0, 1.0),
+          center: hourlyZoneCenter[h]?[e.key],
+        );
+      }).toList();
+    }
 
     const slotLabels = <int, String>{
       0: '00:00 a 04:00',
@@ -2031,6 +2073,7 @@ class DriverHeatAnalytics {
       topZones: topZones,
       peakHours: peakHours,
       generatedAt: now ?? DateTime.now(),
+      zonesByHour: zonesByHour,
     );
   }
 }

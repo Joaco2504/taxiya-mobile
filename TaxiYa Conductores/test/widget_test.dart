@@ -6,11 +6,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:taxiya_conductores/src/features/battery/driver_background_diagnostic_screen.dart';
 import 'package:taxiya_conductores/src/features/documents/driver_document_alerts_banner.dart';
 import 'package:taxiya_conductores/src/features/onboarding/driver_welcome_onboarding_screen.dart';
+import 'package:taxiya_conductores/src/features/stats/driver_performance_screen.dart';
+import 'package:taxiya_conductores/src/features/support/driver_help_screen.dart';
 import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_controller.dart';
 import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_screen.dart';
 import 'package:taxiya_conductores/src/features/trips/driver_trip_widgets.dart';
 import 'package:taxiya_conductores/src/screens/driver_auth_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_onboarding_screen.dart';
+import 'package:taxiya_conductores/src/screens/driver_settings_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_status_gate_screen.dart';
 import 'package:taxiya_conductores/src/services/driver_tts_service.dart';
 import 'package:taxiya_conductores/src/widgets/driver_home_skeleton.dart';
@@ -365,11 +368,9 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Iniciar conteo'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Guardar tarifas locales'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.tap(find.byTooltip('Configurar tarifas locales'));
+      await tester.pumpAndSettle();
+      expect(find.text('Valores de ordenanza local'), findsOneWidget);
       expect(find.text('Guardar tarifas locales'), findsOneWidget);
     },
   );
@@ -587,9 +588,230 @@ void main() {
       expect(finished, isTrue);
     },
   );
+
+  test(
+    'UX-2: resolveActiveTripRouteLeg switches pickup -> destination -> return and heat helpers format cleanly',
+    () {
+      const driverPos = GeoPoint(lat: -27.6520, lng: -67.0290);
+      const originPos = GeoPoint(lat: -27.6514, lng: -67.0286);
+      const destPos = GeoPoint(lat: -27.6480, lng: -67.0240);
+
+      const baseTrip = Trip(
+        id: 'trip-route-1',
+        passengerId: 'p1',
+        driverId: 'd1',
+        localityId: 'belen',
+        status: TripStatus.accepted,
+        originAddress: 'Plaza Belén',
+        originPoint: originPos,
+        destAddress: 'Terminal',
+        destPoint: destPos,
+        isRoundTrip: true,
+        waitMinutes: 10,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+      );
+
+      final pickupLeg = resolveActiveTripRouteLeg(baseTrip, driverPos);
+      expect(pickupLeg?.kind, DriverRouteLegKind.pickup);
+      expect(pickupLeg?.start, driverPos);
+      expect(pickupLeg?.target, originPos);
+
+      final destLeg = resolveActiveTripRouteLeg(
+        baseTrip.copyWith(status: TripStatus.inProgress),
+        driverPos,
+      );
+      expect(destLeg?.kind, DriverRouteLegKind.destination);
+      expect(destLeg?.start, originPos);
+      expect(destLeg?.target, destPos);
+
+      final returnLeg = resolveActiveTripRouteLeg(
+        baseTrip.copyWith(status: TripStatus.waitingReturn),
+        driverPos,
+      );
+      expect(returnLeg?.kind, DriverRouteLegKind.returnOrigin);
+      expect(returnLeg?.start, destPos);
+      expect(returnLeg?.target, originPos);
+
+      expect(formatHeatHourLabel(0), '00:00');
+      expect(formatHeatHourLabel(9), '09:00');
+      expect(formatHeatHourLabel(23), '23:00');
+      expect(
+        heatCircleColorForIntensity(0.0).toARGB32(),
+        const Color(0xFFFACC15).toARGB32(),
+      );
+      expect(
+        heatCircleColorForIntensity(1.0).toARGB32(),
+        const Color(0xFFEF4444).toARGB32(),
+      );
+    },
+  );
+
+  testWidgets(
+    'UX-2: DriverActiveTripPanel Navegar toolbar, compact Apariencia selector & Help 4-step banner render cleanly',
+    (WidgetTester tester) async {
+      var navigateTapped = false;
+      var selectedTheme = ThemeMode.system;
+
+      const trip = Trip(
+        id: 'trip-nav-1',
+        passengerId: 'p1',
+        driverId: 'd1',
+        localityId: 'belen',
+        status: TripStatus.inProgress,
+        originAddress: 'Plaza',
+        originPoint: GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Hospital',
+        destPoint: GeoPoint(lat: -27.6480, lng: -67.0240),
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: StatefulBuilder(
+            builder: (BuildContext context, StateSetter setState) {
+              return Scaffold(
+                body: ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    DriverActiveTripPanel(
+                      trip: trip,
+                      passengerProfile: null,
+                      driverLocation: const GeoPoint(
+                        lat: -27.6500,
+                        lng: -67.0270,
+                      ),
+                      pendingSyncCount: 0,
+                      busy: false,
+                      onAdvanceStatus: (_) {},
+                      onLongWaitChoiceWait: () {},
+                      onLongWaitChoiceRelease: () {},
+                      onOpenChat: () {},
+                      onNavigate: () => navigateTapped = true,
+                      onPanic: () {},
+                      onCancel: () {},
+                      onOpenTaximeter: () {},
+                    ),
+                    const SizedBox(height: 12),
+                    DriverCompactThemeSelector(
+                      selected: selectedTheme,
+                      onChanged: (ThemeMode m) {
+                        setState(() => selectedTheme = m);
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Navegar'), findsOneWidget);
+      await tester.tap(find.text('Navegar'));
+      expect(navigateTapped, isTrue);
+
+      expect(find.text('Claro'), findsOneWidget);
+      expect(find.text('Oscuro'), findsOneWidget);
+      expect(find.text('Sistema'), findsOneWidget);
+      await tester.tap(find.text('Oscuro'));
+      await tester.pumpAndSettle();
+      expect(selectedTheme, ThemeMode.dark);
+
+      const driverProfile = Profile(
+        id: 'drv-help-1',
+        fullName: 'Carlos Gómez',
+        phone: '+5493835400001',
+        email: 'chofer@taxiya.com',
+        role: TaxiyaRole.driver,
+        accountStatus: TaxiyaAccountStatus.active,
+        localityId: 'loc-belen',
+        avatarUrl: null,
+        subscriptionTier: SubscriptionTier.free,
+        subscriptionExpiresAt: null,
+        fcmToken: null,
+        themeMode: 'light',
+        notifyPromos: true,
+        createdAt: null,
+        updatedAt: null,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            taxiyaRepositoryProvider.overrideWithValue(_StubSupportRepo()),
+          ],
+          child: MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: Builder(
+              builder: (BuildContext context) {
+                return Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        openDriverHelpScreen(
+                          context: context,
+                          profile: driverProfile,
+                          localityName: 'Belén',
+                        );
+                      },
+                      child: const Text('Abrir ayuda'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Abrir ayuda'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ver guía inicial de 4 pasos'), findsOneWidget);
+      const faqQ1 = '¿Para qué sirve el botón Ocupado (viaje de la calle)?';
+      const faqQ2 = '¿Cómo funciona el Taxímetro de referencia privado?';
+      const faqQ3 =
+          '¿Cómo activo o desactivo la lectura de pedidos en voz alta?';
+      const faqQ4 =
+          '¿Cómo funcionan los 6 niveles de insignias (Madera a Obsidiana)?';
+      for (final q in <String>[faqQ1, faqQ2, faqQ3, faqQ4]) {
+        await tester.scrollUntilVisible(
+          find.text(q),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text(q), findsOneWidget);
+      }
+    },
+  );
 }
 
 class _FakeSupabaseClient extends Fake implements SupabaseClient {}
+
+class _StubSupportRepo extends TaxiyaRepository {
+  _StubSupportRepo()
+    : super(client: _FakeSupabaseClient(), cache: const HiveCacheService());
+
+  @override
+  Future<List<SupportTicket>> fetchMySupportTickets(String userId) async =>
+      const <SupportTicket>[];
+}
 
 class _InMemoryOnboardingCache extends HiveCacheService {
   @override

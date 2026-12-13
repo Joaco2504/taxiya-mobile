@@ -1,6 +1,71 @@
 import 'package:flutter/material.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+/// Tipo de tramo de ruta mostrado en el mapa del conductor.
+enum DriverRouteLegKind { pickup, destination, returnOrigin }
+
+/// Tramo activo entre origen y destino con sus etiquetas legibles.
+@immutable
+class DriverActiveRouteLeg {
+  const DriverActiveRouteLeg({
+    required this.kind,
+    required this.start,
+    required this.target,
+    required this.labelAr,
+    this.addressLabel,
+  });
+
+  final DriverRouteLegKind kind;
+  final GeoPoint start;
+  final GeoPoint target;
+  final String labelAr;
+  final String? addressLabel;
+}
+
+/// Resuelve el tramo que corresponde trazar según el estado del viaje activo.
+DriverActiveRouteLeg? resolveActiveTripRouteLeg(
+  Trip trip,
+  GeoPoint? driverLocation,
+) {
+  switch (trip.status) {
+    case TripStatus.accepted:
+    case TripStatus.arriving:
+    case TripStatus.inDoor:
+      final pickup = trip.originPoint;
+      if (pickup == null) return null;
+      return DriverActiveRouteLeg(
+        kind: DriverRouteLegKind.pickup,
+        start: driverLocation ?? pickup,
+        target: pickup,
+        labelAr: 'Hacia punto de subida',
+        addressLabel: trip.originAddress,
+      );
+    case TripStatus.inProgress:
+      final dest = trip.destPoint;
+      if (dest == null) return null;
+      return DriverActiveRouteLeg(
+        kind: DriverRouteLegKind.destination,
+        start: trip.originPoint ?? driverLocation ?? dest,
+        target: dest,
+        labelAr: 'Hacia destino',
+        addressLabel: trip.destAddress,
+      );
+    case TripStatus.waiting:
+    case TripStatus.waitingReturn:
+      final origin = trip.originPoint;
+      if (origin == null) return null;
+      return DriverActiveRouteLeg(
+        kind: DriverRouteLegKind.returnOrigin,
+        start: trip.destPoint ?? driverLocation ?? origin,
+        target: origin,
+        labelAr: 'Regreso al origen',
+        addressLabel: trip.originAddress,
+      );
+    default:
+      return null;
+  }
+}
+
 /// Tarjeta gigante de pedido entrante para operar con una mano mientras el chofer está En línea.
 class DriverIncomingOrderCard extends StatelessWidget {
   const DriverIncomingOrderCard({
@@ -194,6 +259,7 @@ class DriverActiveTripPanel extends StatelessWidget {
     required this.onPanic,
     required this.onCancel,
     this.onOpenTaximeter,
+    this.onNavigate,
     this.onCallThirdParty,
     this.onWhatsAppThirdParty,
   });
@@ -210,6 +276,7 @@ class DriverActiveTripPanel extends StatelessWidget {
   final VoidCallback onPanic;
   final VoidCallback onCancel;
   final VoidCallback? onOpenTaximeter;
+  final VoidCallback? onNavigate;
   final VoidCallback? onCallThirdParty;
   final VoidCallback? onWhatsAppThirdParty;
 
@@ -405,41 +472,62 @@ class DriverActiveTripPanel extends StatelessWidget {
               ),
             ] else
               _buildPrimaryAction(context, colors, scheme),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: onOpenChat,
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                  label: const Text('Chat'),
-                ),
-                if (onOpenTaximeter != null)
-                  OutlinedButton.icon(
-                    onPressed: onOpenTaximeter,
-                    icon: const Icon(Icons.speed_rounded, size: 18),
-                    label: const Text('Taxímetro'),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _TripToolbarAction(
+                      icon: Icons.chat_bubble_outline_rounded,
+                      label: 'Chat',
+                      color: scheme.onSurface,
+                      onTap: onOpenChat,
+                    ),
                   ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.error,
-                    side: BorderSide(color: colors.error),
+                  if (onNavigate != null)
+                    Expanded(
+                      child: _TripToolbarAction(
+                        icon: Icons.directions_rounded,
+                        label: 'Navegar',
+                        color: scheme.secondary,
+                        onTap: onNavigate,
+                      ),
+                    ),
+                  if (onOpenTaximeter != null)
+                    Expanded(
+                      child: _TripToolbarAction(
+                        icon: Icons.speed_rounded,
+                        label: 'Taxímetro',
+                        color: scheme.onSurface,
+                        onTap: onOpenTaximeter,
+                      ),
+                    ),
+                  Expanded(
+                    child: _TripToolbarAction(
+                      icon: Icons.warning_rounded,
+                      label: 'Pánico',
+                      color: colors.error,
+                      onTap: onPanic,
+                    ),
                   ),
-                  onPressed: onPanic,
-                  icon: const Icon(Icons.warning_rounded, size: 18),
-                  label: const Text('Pánico'),
-                ),
-                if (trip.status == TripStatus.accepted ||
-                    trip.status == TripStatus.arriving ||
-                    trip.status == TripStatus.inDoor)
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: colors.error),
-                    onPressed: busy ? null : onCancel,
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    label: const Text('Cancelar'),
-                  ),
-              ],
+                  if (trip.status == TripStatus.accepted ||
+                      trip.status == TripStatus.arriving ||
+                      trip.status == TripStatus.inDoor)
+                    Expanded(
+                      child: _TripToolbarAction(
+                        icon: Icons.close_rounded,
+                        label: 'Cancelar',
+                        color: colors.error,
+                        onTap: busy ? null : onCancel,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -730,6 +818,50 @@ class _ThirdPartyActiveBox extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _TripToolbarAction extends StatelessWidget {
+  const _TripToolbarAction({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveColor = onTap == null ? color.withValues(alpha: 0.4) : color;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 19, color: effectiveColor),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: effectiveColor,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

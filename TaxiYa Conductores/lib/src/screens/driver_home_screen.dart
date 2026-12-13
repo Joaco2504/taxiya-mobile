@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
@@ -40,8 +41,19 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   MapboxMap? _mapboxMap;
   CircleAnnotationManager? _selfMarkerManager;
   CircleAnnotation? _selfMarker;
+  PolylineAnnotationManager? _routeLineManager;
+  CircleAnnotationManager? _routeTargetMarkerManager;
   final List<StreamSubscription<MapContentGestureContext>> _gestureSubs =
       <StreamSubscription<MapContentGestureContext>>[];
+
+  final TaxiyaDirectionsService _directionsService = TaxiyaDirectionsService();
+  TaxiyaRouteInfo? _activeRouteInfo;
+  DriverRouteLegKind? _activeRouteLegKind;
+  String? _activeRouteLabel;
+  String? _lastRouteSignature;
+  GeoPoint? _lastRouteFetchOrigin;
+  bool _fetchingRoute = false;
+  bool _pendingRoutePostFrame = false;
 
   Timer? _foregroundGpsTimer;
   Timer? _clockRefreshTimer;
@@ -89,6 +101,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     unawaited(_refreshBackgroundHealth());
     if (widget.details.isOnline) {
       _startGpsLoop();
+      unawaited(_sendSingleGpsTick());
       unawaited(ref.read(hiveCacheProvider).recordOnlineSessionStart());
       unawaited(ref.read(taxiyaRepositoryProvider).flushPendingTripMutations());
     }
@@ -496,8 +509,166 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     ]);
 
     _selfMarkerManager = await map.annotations.createCircleAnnotationManager();
+    _routeTargetMarkerManager = await map.annotations
+        .createCircleAnnotationManager();
+    _routeLineManager = await map.annotations.createPolylineAnnotationManager();
+    await _routeLineManager?.setLineCap(LineCap.ROUND);
     final markerPoint = _latestGps ?? _initialCameraCenter;
     await _updateDriverMarker(markerPoint);
+
+    final activeTrip = _optimisticTrip ?? ref.read(activeDriverTripProvider).value;
+    if (activeTrip != null) {
+      final currentGps = _latestGps ?? widget.details.currentLocation;
+      final leg = resolveActiveTripRouteLeg(activeTrip, currentGps);
+      await _syncActiveTripRoute(activeTrip, leg);
+    }
+  }
+
+  String _routeSignature(Trip? trip, DriverActiveRouteLeg? leg) {
+    if (trip == null || leg == null) return '';
+    if (leg.kind == DriverRouteLegKind.pickup) {
+      return '${trip.id}:${leg.kind.name}:${leg.target.lat.toStringAsFixed(5)},${leg.target.lng.toStringAsFixed(5)}';
+    }
+    return '${trip.id}:${leg.kind.name}:${leg.start.lat.toStringAsFixed(5)},${leg.start.lng.toStringAsFixed(5)}->${leg.target.lat.toStringAsFixed(5)},${leg.target.lng.toStringAsFixed(5)}';
+  }
+
+  void _scheduleActiveRouteSyncIfNeeded(
+    Trip? activeTrip,
+    DriverActiveRouteLeg? leg,
+    GeoPoint? currentGps,
+  ) {
+    if (_pendingRoutePostFrame || _fetchingRoute) return;
+    final signature = _routeSignature(activeTrip, leg);
+    final movedPickup =
+        leg != null &&
+        leg.kind == DriverRouteLegKind.pickup &&
+        _lastRouteFetchOrigin != null &&
+        currentGps != null &&
+        haversineDistanceMeters(
+              _lastRouteFetchOrigin!.lat,
+              _lastRouteFetchOrigin!.lng,
+              currentGps.lat,
+              currentGps.lng,
+            ) >
+            120.0;
+
+    final needsClear = leg == null &&
+        (_lastRouteSignature != null || _activeRouteInfo != null);
+    final needsDraw =
+        leg != null &&
+        (_mapboxMap != null && _routeLineManager != null) &&
+        (signature != _lastRouteSignature || movedPickup);
+
+    if (!needsClear && !needsDraw) return;
+    _pendingRoutePostFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingRoutePostFrame = false;
+      if (!mounted) return;
+      final latestTrip =
+          _optimisticTrip ?? ref.read(activeDriverTripProvider).value;
+      final latestGps = _latestGps ?? widget.details.currentLocation;
+      final latestLeg = latestTrip != null
+          ? resolveActiveTripRouteLeg(latestTrip, latestGps)
+          : null;
+      unawaited(_syncActiveTripRoute(latestTrip, latestLeg));
+    });
+  }
+
+  Future<void> _syncActiveTripRoute(
+    Trip? activeTrip,
+    DriverActiveRouteLeg? leg,
+  ) async {
+    if (_fetchingRoute) return;
+    if (activeTrip == null || leg == null) {
+      _lastRouteSignature = null;
+      _lastRouteFetchOrigin = null;
+      await _routeLineManager?.deleteAll();
+      await _routeTargetMarkerManager?.deleteAll();
+      if (mounted &&
+          (_activeRouteInfo != null ||
+              _activeRouteLegKind != null ||
+              _activeRouteLabel != null)) {
+        setState(() {
+          _activeRouteInfo = null;
+          _activeRouteLegKind = null;
+          _activeRouteLabel = null;
+        });
+      }
+      return;
+    }
+
+    final lineManager = _routeLineManager;
+    final targetManager = _routeTargetMarkerManager;
+    if (lineManager == null || targetManager == null) return;
+
+    _fetchingRoute = true;
+    final signature = _routeSignature(activeTrip, leg);
+    try {
+      final route = await _directionsService.fetchDrivingRoute(
+        origin: leg.start,
+        destination: leg.target,
+      );
+      if (!mounted) return;
+
+      final currentTrip =
+          _optimisticTrip ?? ref.read(activeDriverTripProvider).value;
+      final currentGps = _latestGps ?? widget.details.currentLocation;
+      final currentLeg = currentTrip != null
+          ? resolveActiveTripRouteLeg(currentTrip, currentGps)
+          : null;
+      if (currentTrip?.id != activeTrip.id || currentLeg?.kind != leg.kind) {
+        return;
+      }
+
+      await lineManager.deleteAll();
+      await targetManager.deleteAll();
+
+      final color = switch (leg.kind) {
+        DriverRouteLegKind.pickup => TaxiyaColors.lightPrimary,
+        DriverRouteLegKind.destination => TaxiyaColors.lightSecondary,
+        DriverRouteLegKind.returnOrigin => TaxiyaColors.lightWarning,
+      };
+
+      await lineManager.create(
+        PolylineAnnotationOptions(
+          geometry: LineString(
+            coordinates: route.points
+                .map((GeoPoint p) => Position(p.lng, p.lat))
+                .toList(),
+          ),
+          lineColor: color.toARGB32(),
+          lineWidth: 5.5,
+          lineBorderColor: Colors.white.toARGB32(),
+          lineBorderWidth: 1.5,
+          lineJoin: LineJoin.ROUND,
+        ),
+      );
+
+      await targetManager.create(
+        CircleAnnotationOptions(
+          geometry: Point(
+            coordinates: Position(leg.target.lng, leg.target.lat),
+          ),
+          circleRadius: 10.5,
+          circleColor: color.toARGB32(),
+          circleStrokeColor: Colors.white.toARGB32(),
+          circleStrokeWidth: 3.0,
+        ),
+      );
+
+      _lastRouteSignature = signature;
+      _lastRouteFetchOrigin = leg.start;
+
+      if (mounted) {
+        setState(() {
+          _activeRouteInfo = route;
+          _activeRouteLegKind = leg.kind;
+          _activeRouteLabel = leg.labelAr;
+        });
+      }
+    } finally {
+      _fetchingRoute = false;
+    }
   }
 
   Future<void> _initAlertNotificationChannel() async {
@@ -1011,6 +1182,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       widget.details,
     );
     final isNightShift = TaxiyaDateUtils.isNightShift();
+    final currentGps = _latestGps ?? widget.details.currentLocation;
+    final activeRouteLeg = activeTrip != null
+        ? resolveActiveTripRouteLeg(activeTrip, currentGps)
+        : null;
+    _scheduleActiveRouteSyncIfNeeded(activeTrip, activeRouteLeg, currentGps);
 
     return Scaffold(
       drawer: Drawer(
@@ -1269,7 +1445,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             onMapCreated: _onMapCreated,
           ),
 
-          // Banners superiores (Turno Nocturno, vencimiento próximo, fallo 4G)
+          // Banners superiores (Ruta activa, Turno Nocturno, vencimiento, fallo 4G, batería)
           Positioned(
             top: 12,
             left: 12,
@@ -1277,6 +1453,17 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (activeTrip != null && _activeRouteInfo != null) ...[
+                  _StatusPillBanner(
+                    icon: Icons.route_rounded,
+                    color: _activeRouteLegKind == DriverRouteLegKind.destination
+                        ? scheme.secondary
+                        : scheme.primary,
+                    text:
+                        '${_activeRouteInfo!.etaLabel} · ${_activeRouteInfo!.distanceLabel} · ${_activeRouteLabel ?? 'Ruta activa'}',
+                  ).animate().fadeIn(duration: 200.ms),
+                  const SizedBox(height: 8),
+                ],
                 if (isNightShift)
                   _StatusPillBanner(
                     icon: Icons.nights_stay_rounded,
@@ -1311,7 +1498,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                 ],
                 if (isOnline &&
                     _backgroundHealth != null &&
-                    !_backgroundHealth!.isFullyHealthy) ...[
+                    !_backgroundHealth!.ignoringBatteryOptimizations) ...[
                   const SizedBox(height: 8),
                   GestureDetector(
                     onTap: () {
@@ -1325,9 +1512,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                     child: _StatusPillBanner(
                       icon: Icons.battery_alert_rounded,
                       color: colors.warning,
-                      text: !_backgroundHealth!.ignoringBatteryOptimizations
-                          ? 'El ahorro de batería puede cerrar TaxiYa. Tocá acá para ajustarlo.'
-                          : 'Activá ubicación "Todo el tiempo" para recibir pedidos con la pantalla apagada.',
+                      text:
+                          'Configuración pendiente: evitá que Android cierre TaxiYa',
+                      trailingIcon: Icons.chevron_right_rounded,
                     ),
                   ),
                 ],
@@ -1335,7 +1522,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             ),
           ),
 
-          // Dock inferior dinámico: recenter + pedido entrante / viaje activo / interruptor en línea
+          // Dock inferior dinámico: botones flotantes + viaje activo / pedido entrante / interruptor en línea
           Align(
             alignment: Alignment.bottomCenter,
             child: SafeArea(
@@ -1346,16 +1533,42 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!_followUserLocation)
+                    if (incomingOrder == null)
                       Align(
                         alignment: Alignment.centerRight,
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: FloatingActionButton.extended(
-                            heroTag: 'driver_recenter',
-                            onPressed: _recenterOnDriver,
-                            icon: const Icon(Icons.my_location_rounded),
-                            label: const Text('Mi ubicación'),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.end,
+                            children: [
+                              if (!_followUserLocation)
+                                FloatingActionButton.extended(
+                                  heroTag: 'driver_recenter',
+                                  onPressed: _recenterOnDriver,
+                                  icon: const Icon(Icons.my_location_rounded),
+                                  label: const Text('Mi ubicación'),
+                                ),
+                              FloatingActionButton.extended(
+                                heroTag: 'driver_quick_taximeter',
+                                backgroundColor: scheme.surface,
+                                foregroundColor: scheme.onSurface,
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          const DriverTaximeterScreen(),
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  Icons.speed_rounded,
+                                  color: scheme.primary,
+                                ),
+                                label: const Text('Taxímetro'),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1363,8 +1576,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                       DriverActiveTripPanel(
                         trip: activeTrip,
                         passengerProfile: _passengerProfile,
-                        driverLocation:
-                            _latestGps ?? widget.details.currentLocation,
+                        driverLocation: currentGps,
                         pendingSyncCount: pendingMutationsCount,
                         busy: _updatingTrip,
                         onAdvanceStatus: (TripStatus nextStatus) =>
@@ -1394,6 +1606,16 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                             ],
                           );
                         },
+                        onNavigate: activeRouteLeg == null
+                            ? null
+                            : () {
+                                unawaited(
+                                  TaxiyaExternalLauncher.openExternalNavigation(
+                                    target: activeRouteLeg.target,
+                                    label: activeRouteLeg.addressLabel,
+                                  ),
+                                );
+                              },
                         onPanic: () => _handleDriverPanic(activeTrip),
                         onCancel: () => _cancelActiveTrip(activeTrip),
                         onOpenTaximeter: () {
@@ -1404,26 +1626,25 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                           );
                         },
                       )
+                    else if (incomingOrder != null)
+                      DriverIncomingOrderCard(
+                        trip: incomingOrder,
+                        driverLocation: currentGps,
+                        prioritySeconds: _maxPrioritySeconds(badges),
+                        accepting: _acceptingOrder,
+                        onAccept: () => _acceptIncomingOrder(incomingOrder),
+                        onDismiss: () async {
+                          await _stopIncomingOrderAlert();
+                          if (mounted) {
+                            setState(
+                              () => _dismissedOrderIds.add(incomingOrder.id),
+                            );
+                          }
+                        },
+                      ).animate(
+                        key: ValueKey<String>('order_anim_${incomingOrder.id}'),
+                      ).fadeIn(duration: 200.ms).slideY(begin: 0.08)
                     else ...[
-                      if (incomingOrder != null) ...[
-                        DriverIncomingOrderCard(
-                          trip: incomingOrder,
-                          driverLocation:
-                              _latestGps ?? widget.details.currentLocation,
-                          prioritySeconds: _maxPrioritySeconds(badges),
-                          accepting: _acceptingOrder,
-                          onAccept: () => _acceptIncomingOrder(incomingOrder),
-                          onDismiss: () async {
-                            await _stopIncomingOrderAlert();
-                            if (mounted) {
-                              setState(
-                                () => _dismissedOrderIds.add(incomingOrder.id),
-                              );
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                      ],
                       Card(
                         elevation: 4,
                         child: Padding(
@@ -1500,7 +1721,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                   Icon(
                                     Icons.gps_fixed_rounded,
                                     size: 16,
-                                    color: colors.textSecondary,
+                                    color: isOnline && !isStreetBusy
+                                        ? colors.success
+                                        : colors.textSecondary,
                                   ),
                                   const SizedBox(width: 6),
                                   Expanded(
@@ -1508,12 +1731,22 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                       isStreetBusy
                                           ? 'Sin pedidos de app · Seguís sumando horas'
                                           : (isOnline
-                                                ? 'GPS cada 3 s · ${TaxiyaDateUtils.secondsSinceLabel(_lastSyncAt ?? widget.details.lastLocationAt)}'
+                                                ? TaxiyaDateUtils.driverGpsStatusLabel(
+                                                    _lastSyncAt ??
+                                                        widget
+                                                            .details
+                                                            .lastLocationAt,
+                                                  )
                                                 : 'GPS pausado hasta que te conectes'),
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 12,
-                                        color: colors.textSecondary,
+                                        fontSize: 12.5,
+                                        fontWeight: isOnline && !isStreetBusy
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: isOnline && !isStreetBusy
+                                            ? colors.success
+                                            : colors.textSecondary,
                                       ),
                                     ),
                                   ),
@@ -1653,24 +1886,26 @@ class _StatusPillBanner extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.text,
+    this.trailingIcon,
   });
 
   final IconData icon;
   final Color color;
   final String text;
+  final IconData? trailingIcon;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: scheme.surface.withValues(alpha: 0.94),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       elevation: 2,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.7), width: 1.2),
         ),
         child: Row(
           children: [
@@ -1685,6 +1920,10 @@ class _StatusPillBanner extends StatelessWidget {
                 ),
               ),
             ),
+            if (trailingIcon != null) ...[
+              const SizedBox(width: 6),
+              Icon(trailingIcon, color: color, size: 20),
+            ],
           ],
         ),
       ),

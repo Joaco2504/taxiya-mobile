@@ -15,6 +15,7 @@ export 'src/repositories/taxiya_repository.dart';
 export 'src/screens/taxiya_plans_screen.dart';
 export 'src/services/hive_cache_service.dart';
 export 'src/services/revenuecat_service.dart';
+export 'src/services/taxiya_directions_service.dart';
 export 'src/theme/taxiya_theme.dart';
 export 'src/utils/date_format_utils.dart';
 export 'src/utils/document_expiry_evaluator.dart';

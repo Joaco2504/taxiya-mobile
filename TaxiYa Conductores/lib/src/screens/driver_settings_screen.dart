@@ -479,26 +479,12 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
                       ),
                     ),
                     const SizedBox(height: 10),
-                    SegmentedButton<ThemeMode>(
-                      segments: const [
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.light,
-                          label: Text('Claro'),
-                        ),
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.dark,
-                          label: Text('Oscuro'),
-                        ),
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.system,
-                          label: Text('Sistema'),
-                        ),
-                      ],
-                      selected: <ThemeMode>{themeMode},
-                      onSelectionChanged: (Set<ThemeMode> sel) {
+                    DriverCompactThemeSelector(
+                      selected: themeMode,
+                      onChanged: (ThemeMode mode) {
                         ref
                             .read(themeModeProvider.notifier)
-                            .setThemeMode(sel.first);
+                            .setThemeMode(mode);
                       },
                     ),
                   ],
@@ -992,6 +978,88 @@ class _DocExpiryTile extends StatelessWidget {
       ),
       trailing: const Icon(Icons.edit_calendar_rounded, size: 20),
       onTap: onTap,
+    );
+  }
+}
+
+/// Selector horizontal compacto de una sola fila para Apariencia (Claro · Oscuro · Sistema).
+class DriverCompactThemeSelector extends StatelessWidget {
+  const DriverCompactThemeSelector({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final ThemeMode selected;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+
+    const options = <({ThemeMode mode, String label, IconData icon})>[
+      (mode: ThemeMode.light, label: 'Claro', icon: Icons.wb_sunny_rounded),
+      (mode: ThemeMode.dark, label: 'Oscuro', icon: Icons.nightlight_round),
+      (mode: ThemeMode.system, label: 'Sistema', icon: Icons.smartphone_rounded),
+    ];
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: options.map((opt) {
+          final isSelected = selected == opt.mode;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(11),
+              onTap: () => onChanged(opt.mode),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                height: double.infinity,
+                decoration: BoxDecoration(
+                  color: isSelected ? scheme.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      opt.icon,
+                      size: 16,
+                      color: isSelected
+                          ? scheme.onPrimary
+                          : colors.textSecondary,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        opt.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: isSelected
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: isSelected
+                              ? scheme.onPrimary
+                              : colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 }

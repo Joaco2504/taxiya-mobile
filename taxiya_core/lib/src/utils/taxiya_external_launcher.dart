@@ -1,6 +1,7 @@
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/taxiya_env.dart';
+import 'postgis_utils.dart';
 
 /// Utilidades compartidas para abrir llamadas telefónicas y mensajes pre-cargados en WhatsApp.
 abstract final class TaxiyaExternalLauncher {
@@ -141,6 +142,27 @@ abstract final class TaxiyaExternalLauncher {
         : 'https://$target';
     final uri = Uri.tryParse(normalized);
     if (uri == null) return false;
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  /// Construye un enlace estándar compatible con Google Maps, Waze u otras apps de navegación.
+  static Uri buildExternalNavigationUri({
+    required GeoPoint target,
+    String? label,
+  }) {
+    return Uri.https('www.google.com', '/maps/dir/', <String, String>{
+      'api': '1',
+      'destination': '${target.lat},${target.lng}',
+      'travelmode': 'driving',
+    });
+  }
+
+  /// Abre la app de navegación externa instalada en el teléfono hacia [target].
+  static Future<bool> openExternalNavigation({
+    required GeoPoint target,
+    String? label,
+  }) async {
+    final uri = buildExternalNavigationUri(target: target, label: label);
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }
