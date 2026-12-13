@@ -108,6 +108,11 @@ class HiveCacheService {
   Future<void> setDriverTtsEnabled(bool value) =>
       _settingsBox.put('driver_tts_enabled', value);
 
+  bool get driverWelcomeOnboardingCompleted =>
+      (_settingsBox.get('driver_welcome_onboarding_seen') as bool?) ?? false;
+  Future<void> setDriverWelcomeOnboardingCompleted(bool value) =>
+      _settingsBox.put('driver_welcome_onboarding_seen', value);
+
   /// Configuración local privada del taxímetro de referencia (nunca se envía a Supabase).
   Map<String, double> loadTaximeterConfig() {
     final raw = _settingsBox.get('driver_taximeter_config');

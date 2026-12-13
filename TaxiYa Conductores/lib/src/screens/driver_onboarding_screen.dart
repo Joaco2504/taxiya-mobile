@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:taxiya_core/taxiya_core.dart';
@@ -7,7 +8,10 @@ import 'package:taxiya_core/taxiya_core.dart';
 import '../features/documents/driver_document_alerts_banner.dart';
 import '../services/image_upload_helper.dart';
 
-/// Wizard de registro de modalidad, vehículo y legajo digital para choferes.
+/// Wizard progresivo de 3 pasos para cargar el legajo digital del chofer:
+/// 1. Tus datos y modalidad (DNI, localidad, empresa o independiente)
+/// 2. Tu vehículo (marca/modelo, color, tipo, patente, móvil y foto del auto)
+/// 3. Documentación habilitante (selfie, carnet, habilitación y vencimientos)
 class DriverOnboardingScreen extends ConsumerStatefulWidget {
   const DriverOnboardingScreen({
     super.key,
@@ -27,38 +31,39 @@ class DriverOnboardingScreen extends ConsumerStatefulWidget {
 
 class _DriverOnboardingScreenState
     extends ConsumerState<DriverOnboardingScreen> {
-  final _vehicleFormKey = GlobalKey<FormState>();
+  final _step1FormKey = GlobalKey<FormState>();
+  final _step2FormKey = GlobalKey<FormState>();
 
   int _step = 0;
   bool _submitting = false;
   String? _errorText;
 
-  // Paso 1: Localidad y modalidad
+  // Paso 1: Tus datos y modalidad
   String? _localityId;
   String? _selectedCompanyId; // null = Taxista independiente
+  final _dniCtrl = TextEditingController();
 
-  // Paso 2: Titular y vehículo
+  // Paso 2: Tu vehículo y foto frontal/lateral
   String _selectedBrand = ArgentinaVehicles.modelsByBrand.keys.first;
   String _selectedModel = ArgentinaVehicles.modelsByBrand.values.first.first;
   String _selectedColor = ArgentinaVehicles.commonColors.first;
   String _selectedType = ArgentinaVehicles.vehicleTypes.first;
-  final _dniCtrl = TextEditingController();
   final _customBrandCtrl = TextEditingController();
   final _customModelCtrl = TextEditingController();
   final _customColorCtrl = TextEditingController();
   final _plateCtrl = TextEditingController();
   final _mobileUnitCtrl = TextEditingController();
-  DateTime? _permitExpiryDate;
-  DateTime? _licenseExpiryDate;
-  DateTime? _insuranceExpiryDate;
-  DateTime? _rtvExpiryDate;
+  Uint8List? _carPhotoBytes;
 
-  // Paso 3: Documentos (bytes nuevos o URL/path existente)
+  // Paso 3: Documentación habilitante y fechas de vencimiento
   Uint8List? _selfieBytes;
   Uint8List? _licenseFrontBytes;
   Uint8List? _licenseBackBytes;
   Uint8List? _permitBytes;
-  Uint8List? _carPhotoBytes;
+  DateTime? _permitExpiryDate;
+  DateTime? _licenseExpiryDate;
+  DateTime? _insuranceExpiryDate;
+  DateTime? _rtvExpiryDate;
 
   @override
   void initState() {
@@ -153,7 +158,10 @@ class _DriverOnboardingScreenState
       helpText: helpText,
     );
     if (picked != null && mounted) {
-      setState(() => onSelected(picked));
+      setState(() {
+        _errorText = null;
+        onSelected(picked);
+      });
     }
   }
 
@@ -162,19 +170,22 @@ class _DriverOnboardingScreenState
       context: context,
       builder: (BuildContext ctx) {
         return SafeArea(
-          child: Wrap(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.photo_camera_rounded),
-                title: const Text('Sacar foto con la cámara'),
-                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library_rounded),
-                title: const Text('Elegir desde la galería'),
-                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Wrap(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.photo_camera_rounded),
+                  title: const Text('Sacar foto con la cámara'),
+                  onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_library_rounded),
+                  title: const Text('Elegir desde la galería'),
+                  onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -185,6 +196,7 @@ class _DriverOnboardingScreenState
     if (bytes == null || !mounted) return;
 
     setState(() {
+      _errorText = null;
       switch (docKey) {
         case 'selfie':
           _selfieBytes = bytes;
@@ -200,7 +212,12 @@ class _DriverOnboardingScreenState
     });
   }
 
-  bool _hasAllRequiredDocs() {
+  bool _hasCarPhoto() {
+    final d = widget.existingDetails;
+    return _carPhotoBytes != null || (d?.carPhotoUrl?.isNotEmpty ?? false);
+  }
+
+  bool _hasAllStep3Docs() {
     final d = widget.existingDetails;
     final hasSelfie =
         _selfieBytes != null || (d?.selfieUrl?.isNotEmpty ?? false);
@@ -210,16 +227,27 @@ class _DriverOnboardingScreenState
         _licenseBackBytes != null || (d?.licenseBackUrl?.isNotEmpty ?? false);
     final hasPermit =
         _permitBytes != null || (d?.municipalPermitUrl?.isNotEmpty ?? false);
-    final hasCar =
-        _carPhotoBytes != null || (d?.carPhotoUrl?.isNotEmpty ?? false);
-    return hasSelfie && hasFront && hasBack && hasPermit && hasCar;
+    return hasSelfie && hasFront && hasBack && hasPermit;
   }
 
   Future<void> _submitAll(List<Locality> localities) async {
-    if (!_hasAllRequiredDocs()) {
+    if (!_hasCarPhoto()) {
+      setState(() {
+        _step = 1;
+        _errorText = 'Subí la foto frontal o lateral del auto.';
+      });
+      return;
+    }
+    if (!_hasAllStep3Docs()) {
       setState(() {
         _errorText =
-            'Subí las 5 fotos requeridas para enviar tu legajo a revisión.';
+            'Subí las 4 fotos documentales obligatorias para enviar tu legajo.';
+      });
+      return;
+    }
+    if (_permitExpiryDate == null) {
+      setState(() {
+        _errorText = 'Elegí la fecha de vencimiento de tu habilitación.';
       });
       return;
     }
@@ -345,6 +373,7 @@ class _DriverOnboardingScreenState
   void _nextStep(List<Locality> localities) {
     setState(() => _errorText = null);
     if (_step == 0) {
+      if (!_step1FormKey.currentState!.validate()) return;
       if (_localityId == null && localities.isNotEmpty) {
         _localityId = localities.first.id;
       }
@@ -353,10 +382,10 @@ class _DriverOnboardingScreenState
     }
 
     if (_step == 1) {
-      if (!_vehicleFormKey.currentState!.validate()) return;
-      if (_permitExpiryDate == null) {
+      if (!_step2FormKey.currentState!.validate()) return;
+      if (!_hasCarPhoto()) {
         setState(() {
-          _errorText = 'Elegí la fecha de vencimiento de tu habilitación.';
+          _errorText = 'Subí la foto frontal o lateral del auto para seguir.';
         });
         return;
       }
@@ -371,14 +400,21 @@ class _DriverOnboardingScreenState
     final companies =
         ref.watch(taxiCompaniesProvider).value ?? const <TaxiCompany>[];
     final colors = context.taxiyaColors;
+    final scheme = Theme.of(context).colorScheme;
     final isBelen = _isBelen(localities);
     final belenCompanies = companies
         .where((TaxiCompany c) => c.localityId == _localityId)
         .toList();
 
+    final stepSubtitle = switch (_step) {
+      0 => 'Paso 1 de 3 · Tus datos y modalidad',
+      1 => 'Paso 2 de 3 · Tu vehículo',
+      _ => 'Paso 3 de 3 · Documentación habilitante',
+    };
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Legajo de chofer'),
+        title: const Text('Legajo de conductor'),
         actions: [
           if (widget.onCompleted == null)
             TextButton(
@@ -397,27 +433,67 @@ class _DriverOnboardingScreenState
       body: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            Container(
+              color: scheme.surface,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LinearProgressIndicator(
-                    value: (_step + 1) / 3,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(8),
+                  Row(
+                    children: List<Widget>.generate(3, (int i) {
+                      final active = i == _step;
+                      final done = i < _step;
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: i < 2 ? 8 : 0),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: done
+                                  ? colors.success
+                                  : active
+                                  ? scheme.primary
+                                  : colors.border,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    switch (_step) {
-                      0 => 'Paso 1 de 3 · Localidad y modalidad',
-                      1 => 'Paso 2 de 3 · Datos del vehículo',
-                      _ => 'Paso 3 de 3 · Fotos del legajo',
-                    },
-                    style: TextStyle(
-                      color: colors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          stepSubtitle,
+                          style: TextStyle(
+                            color: scheme.onSurface,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${((_step + 1) * 100 / 3).round()}%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -428,83 +504,99 @@ class _DriverOnboardingScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_step == 0)
-                      _buildStepModality(localities, belenCompanies, isBelen),
-                    if (_step == 1) ...[
-                      if (widget.existingDetails != null) ...[
-                        DriverDocumentExpiryBanner(
-                          details: widget.existingDetails!,
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      _buildStepVehicle(),
-                    ],
-                    if (_step == 2) _buildStepDocs(),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: KeyedSubtree(
+                        key: ValueKey<int>(_step),
+                        child: switch (_step) {
+                          0 => _buildStep1PersonalAndModality(
+                            localities,
+                            belenCompanies,
+                            isBelen,
+                          ),
+                          1 => _buildStep2Vehicle(),
+                          _ => _buildStep3Documents(),
+                        },
+                      ),
+                    ),
                     if (_errorText != null) ...[
                       const SizedBox(height: 14),
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: colors.error.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: colors.error),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Text(
-                          _errorText!,
-                          style: TextStyle(
-                            color: colors.error,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              color: colors.error,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _errorText!,
+                                style: TextStyle(
+                                  color: colors.error,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
+                      ).animate().fadeIn(duration: 200.ms),
                     ],
                   ],
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  if (_step > 0) ...[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _submitting
-                            ? null
-                            : () => setState(() => _step -= 1),
-                        child: const Text('Volver'),
+            Material(
+              color: scheme.surface,
+              elevation: 6,
+              shadowColor: Colors.black.withValues(alpha: 0.14),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Row(
+                  children: [
+                    if (_step > 0) ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _submitting
+                              ? null
+                              : () => setState(() {
+                                  _errorText = null;
+                                  _step -= 1;
+                                }),
+                          child: const Text('Anterior'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    flex: 2,
-                    child: FilledButton(
-                      onPressed: _submitting
-                          ? null
-                          : () {
-                              if (_step < 2) {
-                                _nextStep(localities);
-                              } else {
-                                _submitAll(localities);
-                              }
-                            },
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                              ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      flex: 2,
+                      child: _step < 2
+                          ? FilledButton(
+                              onPressed: _submitting
+                                  ? null
+                                  : () => _nextStep(localities),
+                              child: const Text('Siguiente'),
                             )
-                          : Text(
-                              _step < 2
-                                  ? 'Continuar'
-                                  : 'Enviar legajo para aprobación',
+                          : TaxiyaTaxiActionButton(
+                              label: widget.existingDetails != null
+                                  ? 'Guardar cambios'
+                                  : 'Enviar legajo',
+                              loadingLabel: 'Subiendo legajo...',
+                              loading: _submitting,
+                              icon: Icons.verified_user_outlined,
+                              onPressed: () => _submitAll(localities),
                             ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -513,111 +605,155 @@ class _DriverOnboardingScreenState
     );
   }
 
-  Widget _buildStepModality(
+  Widget _buildStep1PersonalAndModality(
     List<Locality> localities,
     List<TaxiCompany> belenCompanies,
     bool isBelen,
   ) {
     final colors = context.taxiyaColors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (localities.isNotEmpty)
-          TaxiyaSelectorField<String>(
-            label: 'Localidad',
-            sheetTitle: 'Elegí tu localidad',
-            prefixIcon: Icons.location_city_rounded,
-            value: _localityId ?? localities.first.id,
-            options: localities
-                .map(
-                  (Locality l) => TaxiyaSelectorOption<String>(
-                    value: l.id,
-                    label: l.name,
-                    subtitle: l.province,
-                  ),
-                )
-                .toList(),
-            onChanged: (String? val) {
-              setState(() {
-                _localityId = val;
-                if (!_isBelen(localities)) {
-                  _selectedCompanyId = null;
-                }
-              });
-            },
-          ),
-        const SizedBox(height: 18),
-        Text(
-          'Modalidad de trabajo',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        if (!isBelen)
+    return Form(
+      key: _step1FormKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.person_pin_rounded, color: colors.success),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(
-                      'En Andalgalá trabajás bajo modalidad Independiente, conectado directo con los pasajeros de tu localidad.',
+                  Text(
+                    'Identidad y ciudad',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _dniCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'DNI del titular',
+                      hintText: 'Ej: 30123456',
+                      helperText: 'Ingresalo sin puntos ni espacios.',
+                      prefixIcon: Icon(Icons.badge_outlined),
+                    ),
+                    validator: (String? v) {
+                      final digits = (v ?? '').replaceAll(
+                        RegExp(r'[^0-9]'),
+                        '',
+                      );
+                      if (digits.length < 7 || digits.length > 9) {
+                        return 'Ingresá un DNI válido (7 a 9 dígitos sin puntos).';
+                      }
+                      return null;
+                    },
+                  ),
+                  if (localities.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    TaxiyaSelectorField<String>(
+                      label: 'Localidad',
+                      sheetTitle: 'Elegí tu localidad',
+                      prefixIcon: Icons.location_city_rounded,
+                      value: _localityId ?? localities.first.id,
+                      options: localities
+                          .map(
+                            (Locality l) => TaxiyaSelectorOption<String>(
+                              value: l.id,
+                              label: l.name,
+                              subtitle: l.province,
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (String? val) {
+                        setState(() {
+                          _localityId = val;
+                          if (!_isBelen(localities)) {
+                            _selectedCompanyId = null;
+                          }
+                        });
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Modalidad de trabajo',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          if (!isBelen)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Icon(Icons.person_pin_rounded, color: colors.success),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'En Andalgalá trabajás bajo modalidad Independiente, conectado directo con los pasajeros de tu localidad.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            RadioGroup<String?>(
+              groupValue: _selectedCompanyId,
+              onChanged: (String? val) {
+                setState(() => _selectedCompanyId = val);
+              },
+              child: Column(
+                children: [
+                  ...belenCompanies.map(
+                    (TaxiCompany company) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        child: RadioListTile<String?>(
+                          value: company.id,
+                          title: Text(
+                            company.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: const Text('Empresa privada registrada'),
+                          secondary: CircleAvatar(
+                            backgroundColor: _parseHexColor(company.badgeColor),
+                            radius: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Card(
+                    child: RadioListTile<String?>(
+                      value: null,
+                      title: Text(
+                        'Taxista independiente',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text('Trabajás con habilitación propia sin base'),
+                      secondary: Icon(Icons.local_taxi_rounded),
                     ),
                   ),
                 ],
               ),
             ),
-          )
-        else ...[
-          RadioGroup<String?>(
-            groupValue: _selectedCompanyId,
-            onChanged: (String? val) {
-              setState(() => _selectedCompanyId = val);
-            },
-            child: Column(
-              children: [
-                ...belenCompanies.map(
-                  (TaxiCompany company) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Card(
-                      child: RadioListTile<String?>(
-                        value: company.id,
-                        title: Text(
-                          company.name,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: const Text('Empresa privada registrada'),
-                        secondary: CircleAvatar(
-                          backgroundColor: _parseHexColor(company.badgeColor),
-                          radius: 14,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const Card(
-                  child: RadioListTile<String?>(
-                    value: null,
-                    title: Text(
-                      'Taxista independiente',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text('Trabajás con habilitación propia sin base'),
-                    secondary: Icon(Icons.local_taxi_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
-      ],
+      ),
     );
   }
 
-  Widget _buildStepVehicle() {
+  Widget _buildStep2Vehicle() {
     final brands = <String>[
       ...ArgentinaVehicles.modelsByBrand.keys,
       ArgentinaVehicles.customOption,
@@ -630,235 +766,197 @@ class _DriverOnboardingScreenState
           ];
 
     return Form(
-      key: _vehicleFormKey,
+      key: _step2FormKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextFormField(
-            controller: _dniCtrl,
-            keyboardType: TextInputType.number,
-            inputFormatters: <TextInputFormatter>[
-              FilteringTextInputFormatter.digitsOnly,
-            ],
-            decoration: const InputDecoration(
-              labelText: 'DNI del titular',
-              hintText: 'Ej: 30123456',
-              helperText: 'Ingresalo sin puntos ni espacios.',
-              prefixIcon: Icon(Icons.badge_outlined),
-            ),
-            validator: (String? v) {
-              final digits = (v ?? '').replaceAll(RegExp(r'[^0-9]'), '');
-              if (digits.length < 7 || digits.length > 9) {
-                return 'Ingresá un DNI válido (7 a 9 dígitos sin puntos).';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 12),
-          TaxiyaSelectorField<String>(
-            label: 'Marca del vehículo',
-            sheetTitle: 'Elegí la marca del vehículo',
-            prefixIcon: Icons.directions_car_rounded,
-            value: _selectedBrand,
-            options: brands
-                .map(
-                  (String b) =>
-                      TaxiyaSelectorOption<String>(value: b, label: b),
-                )
-                .toList(),
-            onChanged: (String? val) {
-              if (val == null) return;
-              setState(() {
-                _selectedBrand = val;
-                if (val == ArgentinaVehicles.customOption) {
-                  _selectedModel = ArgentinaVehicles.customOption;
-                } else {
-                  _selectedModel = ArgentinaVehicles.modelsByBrand[val]!.first;
-                }
-              });
-            },
-          ),
-          if (_selectedBrand == ArgentinaVehicles.customOption) ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _customBrandCtrl,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Ingresá la marca manualmente',
-                hintText: 'Ej: Nissan',
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Datos del auto',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TaxiyaSelectorField<String>(
+                    label: 'Marca del vehículo',
+                    sheetTitle: 'Elegí la marca del vehículo',
+                    prefixIcon: Icons.directions_car_rounded,
+                    value: _selectedBrand,
+                    options: brands
+                        .map(
+                          (String b) =>
+                              TaxiyaSelectorOption<String>(value: b, label: b),
+                        )
+                        .toList(),
+                    onChanged: (String? val) {
+                      if (val == null) return;
+                      setState(() {
+                        _selectedBrand = val;
+                        if (val == ArgentinaVehicles.customOption) {
+                          _selectedModel = ArgentinaVehicles.customOption;
+                        } else {
+                          _selectedModel =
+                              ArgentinaVehicles.modelsByBrand[val]!.first;
+                        }
+                      });
+                    },
+                  ),
+                  if (_selectedBrand == ArgentinaVehicles.customOption) ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _customBrandCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Ingresá la marca manualmente',
+                        hintText: 'Ej: Nissan',
+                      ),
+                      validator: (String? v) =>
+                          (v == null || v.trim().isEmpty)
+                          ? 'Indicá la marca.'
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TaxiyaSelectorField<String>(
+                    label: 'Modelo',
+                    sheetTitle: 'Elegí el modelo',
+                    prefixIcon: Icons.local_taxi_rounded,
+                    value: models.contains(_selectedModel)
+                        ? _selectedModel
+                        : models.first,
+                    options: models
+                        .map(
+                          (String m) =>
+                              TaxiyaSelectorOption<String>(value: m, label: m),
+                        )
+                        .toList(),
+                    onChanged: (String? val) {
+                      if (val != null) setState(() => _selectedModel = val);
+                    },
+                  ),
+                  if (_selectedModel == ArgentinaVehicles.customOption ||
+                      _selectedBrand == ArgentinaVehicles.customOption) ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _customModelCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Ingresá el modelo manualmente',
+                        hintText: 'Ej: Versa',
+                      ),
+                      validator: (String? v) =>
+                          (v == null || v.trim().isEmpty)
+                          ? 'Indicá el modelo.'
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TaxiyaSelectorField<String>(
+                    label: 'Color',
+                    sheetTitle: 'Elegí el color del auto',
+                    prefixIcon: Icons.palette_outlined,
+                    value: _selectedColor,
+                    options: ArgentinaVehicles.commonColors
+                        .map(
+                          (String c) =>
+                              TaxiyaSelectorOption<String>(value: c, label: c),
+                        )
+                        .toList(),
+                    onChanged: (String? val) {
+                      if (val != null) setState(() => _selectedColor = val);
+                    },
+                  ),
+                  if (_selectedColor == 'Otro') ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _customColorCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Especificá el color',
+                      ),
+                      validator: (String? v) =>
+                          (v == null || v.trim().isEmpty)
+                          ? 'Indicá el color.'
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TaxiyaSelectorField<String>(
+                    label: 'Tipo de vehículo',
+                    sheetTitle: 'Elegí el tipo de vehículo',
+                    prefixIcon: Icons.commute_rounded,
+                    value: _selectedType,
+                    options: ArgentinaVehicles.vehicleTypes
+                        .map(
+                          (String t) =>
+                              TaxiyaSelectorOption<String>(value: t, label: t),
+                        )
+                        .toList(),
+                    onChanged: (String? val) {
+                      if (val != null) setState(() => _selectedType = val);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _plateCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Patente',
+                      hintText: 'Ej: AF 482 KL',
+                      prefixIcon: Icon(Icons.pin_outlined),
+                    ),
+                    validator: (String? v) {
+                      if (v == null || v.trim().length < 6) {
+                        return 'Ingresá una patente válida.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _mobileUnitCtrl,
+                    keyboardType: TextInputType.text,
+                    decoration: const InputDecoration(
+                      labelText: 'Número de móvil (opcional)',
+                      hintText: 'Ej: Móvil 14',
+                      prefixIcon: Icon(Icons.confirmation_number_outlined),
+                    ),
+                  ),
+                ],
               ),
-              validator: (String? v) =>
-                  (v == null || v.trim().isEmpty) ? 'Indicá la marca.' : null,
-            ),
-          ],
-          const SizedBox(height: 12),
-          TaxiyaSelectorField<String>(
-            label: 'Modelo',
-            sheetTitle: 'Elegí el modelo',
-            prefixIcon: Icons.local_taxi_rounded,
-            value: models.contains(_selectedModel)
-                ? _selectedModel
-                : models.first,
-            options: models
-                .map(
-                  (String m) =>
-                      TaxiyaSelectorOption<String>(value: m, label: m),
-                )
-                .toList(),
-            onChanged: (String? val) {
-              if (val != null) setState(() => _selectedModel = val);
-            },
-          ),
-          if (_selectedModel == ArgentinaVehicles.customOption ||
-              _selectedBrand == ArgentinaVehicles.customOption) ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _customModelCtrl,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Ingresá el modelo manualmente',
-                hintText: 'Ej: Versa',
-              ),
-              validator: (String? v) =>
-                  (v == null || v.trim().isEmpty) ? 'Indicá el modelo.' : null,
-            ),
-          ],
-          const SizedBox(height: 12),
-          TaxiyaSelectorField<String>(
-            label: 'Color',
-            sheetTitle: 'Elegí el color del auto',
-            prefixIcon: Icons.palette_outlined,
-            value: _selectedColor,
-            options: ArgentinaVehicles.commonColors
-                .map(
-                  (String c) =>
-                      TaxiyaSelectorOption<String>(value: c, label: c),
-                )
-                .toList(),
-            onChanged: (String? val) {
-              if (val != null) setState(() => _selectedColor = val);
-            },
-          ),
-          if (_selectedColor == 'Otro') ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _customColorCtrl,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Especificá el color',
-              ),
-              validator: (String? v) =>
-                  (v == null || v.trim().isEmpty) ? 'Indicá el color.' : null,
-            ),
-          ],
-          const SizedBox(height: 12),
-          TaxiyaSelectorField<String>(
-            label: 'Tipo de vehículo',
-            sheetTitle: 'Elegí el tipo de vehículo',
-            prefixIcon: Icons.commute_rounded,
-            value: _selectedType,
-            options: ArgentinaVehicles.vehicleTypes
-                .map(
-                  (String t) =>
-                      TaxiyaSelectorOption<String>(value: t, label: t),
-                )
-                .toList(),
-            onChanged: (String? val) {
-              if (val != null) setState(() => _selectedType = val);
-            },
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: _plateCtrl,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(
-              labelText: 'Patente',
-              hintText: 'Ej: AF 482 KL',
-            ),
-            validator: (String? v) {
-              if (v == null || v.trim().length < 6) {
-                return 'Ingresá una patente válida.';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: _mobileUnitCtrl,
-            keyboardType: TextInputType.text,
-            decoration: const InputDecoration(
-              labelText: 'Número de móvil (opcional)',
-              hintText: 'Ej: Móvil 14',
             ),
           ),
           const SizedBox(height: 14),
-          OutlinedButton.icon(
-            onPressed: () => _pickDocExpiry(
-              helpText: 'Vencimiento de habilitación municipal',
-              current: _permitExpiryDate,
-              onSelected: (DateTime d) => _permitExpiryDate = d,
-            ),
-            icon: const Icon(Icons.event_available_rounded),
-            label: Text(
-              _permitExpiryDate == null
-                  ? 'Vencimiento de habilitación municipal (obligatorio)'
-                  : 'Habilitación: ${TaxiyaDateUtils.formatDateAr(_permitExpiryDate)}',
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () => _pickDocExpiry(
-              helpText: 'Vencimiento del carnet de conducir',
-              current: _licenseExpiryDate,
-              onSelected: (DateTime d) => _licenseExpiryDate = d,
-            ),
-            icon: const Icon(Icons.badge_outlined),
-            label: Text(
-              _licenseExpiryDate == null
-                  ? 'Vencimiento de carnet de conducir (opcional)'
-                  : 'Carnet: ${TaxiyaDateUtils.formatDateAr(_licenseExpiryDate)}',
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () => _pickDocExpiry(
-              helpText: 'Vencimiento del seguro del vehículo',
-              current: _insuranceExpiryDate,
-              onSelected: (DateTime d) => _insuranceExpiryDate = d,
-            ),
-            icon: const Icon(Icons.shield_outlined),
-            label: Text(
-              _insuranceExpiryDate == null
-                  ? 'Vencimiento del seguro del vehículo (opcional)'
-                  : 'Seguro: ${TaxiyaDateUtils.formatDateAr(_insuranceExpiryDate)}',
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () => _pickDocExpiry(
-              helpText: 'Vencimiento de revisión técnica (RTV)',
-              current: _rtvExpiryDate,
-              onSelected: (DateTime d) => _rtvExpiryDate = d,
-            ),
-            icon: const Icon(Icons.car_repair_outlined),
-            label: Text(
-              _rtvExpiryDate == null
-                  ? 'Vencimiento de revisión técnica RTV (opcional)'
-                  : 'RTV: ${TaxiyaDateUtils.formatDateAr(_rtvExpiryDate)}',
-            ),
+          _DocCaptureCard(
+            title: 'Foto frontal o lateral del auto',
+            subtitle: 'Se muestra en la ficha para que el pasajero te reconozca',
+            bytes: _carPhotoBytes,
+            alreadyUploaded:
+                widget.existingDetails?.carPhotoUrl?.isNotEmpty ?? false,
+            onTap: () => _pickDocImage('car_photo'),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildStepDocs() {
+  Widget _buildStep3Documents() {
     final d = widget.existingDetails;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (d != null) ...[
+          DriverDocumentExpiryBanner(details: d),
+          const SizedBox(height: 12),
+        ],
         _DocCaptureCard(
-          title: 'Selfie del chofer',
+          title: 'Selfie del conductor',
           subtitle: 'Foto de frente con buena luz (archivo privado)',
           bytes: _selfieBytes,
           alreadyUploaded: d?.selfieUrl?.isNotEmpty ?? false,
@@ -888,13 +986,86 @@ class _DriverOnboardingScreenState
           alreadyUploaded: d?.municipalPermitUrl?.isNotEmpty ?? false,
           onTap: () => _pickDocImage('municipal_permit'),
         ),
-        const SizedBox(height: 10),
-        _DocCaptureCard(
-          title: 'Foto del auto',
-          subtitle: 'Vista frontal o lateral visible para el pasajero',
-          bytes: _carPhotoBytes,
-          alreadyUploaded: d?.carPhotoUrl?.isNotEmpty ?? false,
-          onTap: () => _pickDocImage('car_photo'),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Fechas de vencimiento',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Te avisamos antes de que venzan para que sigas habilitado.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: context.taxiyaColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => _pickDocExpiry(
+                    helpText: 'Vencimiento de habilitación municipal',
+                    current: _permitExpiryDate,
+                    onSelected: (DateTime d) => _permitExpiryDate = d,
+                  ),
+                  icon: const Icon(Icons.event_available_rounded),
+                  label: Text(
+                    _permitExpiryDate == null
+                        ? 'Vencimiento de habilitación municipal (obligatorio)'
+                        : 'Habilitación: ${TaxiyaDateUtils.formatDateAr(_permitExpiryDate)}',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _pickDocExpiry(
+                    helpText: 'Vencimiento del carnet de conducir',
+                    current: _licenseExpiryDate,
+                    onSelected: (DateTime d) => _licenseExpiryDate = d,
+                  ),
+                  icon: const Icon(Icons.badge_outlined),
+                  label: Text(
+                    _licenseExpiryDate == null
+                        ? 'Vencimiento de carnet de conducir (opcional)'
+                        : 'Carnet: ${TaxiyaDateUtils.formatDateAr(_licenseExpiryDate)}',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _pickDocExpiry(
+                    helpText: 'Vencimiento del seguro del vehículo',
+                    current: _insuranceExpiryDate,
+                    onSelected: (DateTime d) => _insuranceExpiryDate = d,
+                  ),
+                  icon: const Icon(Icons.shield_outlined),
+                  label: Text(
+                    _insuranceExpiryDate == null
+                        ? 'Vencimiento del seguro del vehículo (opcional)'
+                        : 'Seguro: ${TaxiyaDateUtils.formatDateAr(_insuranceExpiryDate)}',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _pickDocExpiry(
+                    helpText: 'Vencimiento de revisión técnica (RTV)',
+                    current: _rtvExpiryDate,
+                    onSelected: (DateTime d) => _rtvExpiryDate = d,
+                  ),
+                  icon: const Icon(Icons.car_repair_outlined),
+                  label: Text(
+                    _rtvExpiryDate == null
+                        ? 'Vencimiento de revisión técnica RTV (opcional)'
+                        : 'RTV: ${TaxiyaDateUtils.formatDateAr(_rtvExpiryDate)}',
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -929,7 +1100,7 @@ class _DocCaptureCard extends StatelessWidget {
     final ready = bytes != null || alreadyUploaded;
     return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -942,7 +1113,7 @@ class _DocCaptureCard extends StatelessWidget {
                   color: ready
                       ? colors.success.withValues(alpha: 0.14)
                       : Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: bytes != null

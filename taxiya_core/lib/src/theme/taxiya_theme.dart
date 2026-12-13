@@ -257,11 +257,15 @@ abstract final class TaxiyaTheme {
       ),
       cardTheme: CardThemeData(
         color: card,
-        elevation: 0,
+        elevation: isDark ? 1.5 : 2.5,
+        shadowColor: isDark
+            ? Colors.black.withValues(alpha: 0.45)
+            : const Color(0x140F172A),
+        surfaceTintColor: Colors.transparent,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: border),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: border.withValues(alpha: 0.45), width: 1),
         ),
       ),
       dividerTheme: DividerThemeData(color: border, thickness: 1),
@@ -292,25 +296,26 @@ abstract final class TaxiyaTheme {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: card,
         surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: card,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: border, width: 1.5),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: border.withValues(alpha: 0.5), width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: primary,
           foregroundColor: onPrimary,
-          minimumSize: const Size(double.infinity, 52),
+          minimumSize: const Size(double.infinity, 56),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
           ),
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
@@ -318,10 +323,10 @@ abstract final class TaxiyaTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: textPrimary,
-          minimumSize: const Size(48, 48),
-          side: BorderSide(color: border),
+          minimumSize: const Size(52, 52),
+          side: BorderSide(color: border.withValues(alpha: 0.8), width: 1.2),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
           ),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),

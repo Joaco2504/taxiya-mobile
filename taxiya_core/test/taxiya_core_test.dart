@@ -1082,6 +1082,101 @@ void main() {
         }
       },
     );
+
+    test(
+      'UX-1: TaxiyaTheme tokens (56px/16px/24px), Hive welcome flag & UX widgets',
+      () async {
+        final lightFilled = TaxiyaTheme.light.filledButtonTheme.style;
+        final darkFilled = TaxiyaTheme.dark.filledButtonTheme.style;
+        expect(
+          lightFilled?.minimumSize?.resolve(<WidgetState>{}),
+          const Size(double.infinity, 56),
+        );
+        expect(
+          darkFilled?.minimumSize?.resolve(<WidgetState>{}),
+          const Size(double.infinity, 56),
+        );
+        final lightShape =
+            lightFilled?.shape?.resolve(<WidgetState>{})
+                as RoundedRectangleBorder?;
+        expect(lightShape?.borderRadius, BorderRadius.circular(16));
+
+        final lightSheetShape =
+            TaxiyaTheme.light.bottomSheetTheme.shape
+                as RoundedRectangleBorder?;
+        expect(
+          lightSheetShape?.borderRadius,
+          const BorderRadius.vertical(top: Radius.circular(24)),
+        );
+
+        final simpleFilled = TaxiyaTheme.applySimpleMode(
+          TaxiyaTheme.light,
+        ).filledButtonTheme.style;
+        expect(
+          simpleFilled?.minimumSize?.resolve(<WidgetState>{}),
+          const Size(double.infinity, 62),
+        );
+
+        final tempDir = await Directory.systemTemp.createTemp('taxiya_ux1_');
+        try {
+          Hive.init(tempDir.path);
+          await Future.wait([
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveCoreBox),
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveSettingsBox),
+          ]);
+          const cache = HiveCacheService();
+          expect(cache.driverWelcomeOnboardingCompleted, isFalse);
+          await cache.setDriverWelcomeOnboardingCompleted(true);
+          expect(cache.driverWelcomeOnboardingCompleted, isTrue);
+        } finally {
+          await Hive.close();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'UX-1: TaxiyaSkeletonBox & TaxiyaTaxiActionButton render idle and launching animation',
+      (WidgetTester tester) async {
+        var loading = false;
+        late StateSetter setLocal;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: StatefulBuilder(
+              builder: (BuildContext context, StateSetter setState) {
+                setLocal = setState;
+                return Scaffold(
+                  body: Column(
+                    children: [
+                      const TaxiyaSkeletonBox(width: 120, height: 24),
+                      TaxiyaTaxiActionButton(
+                        label: 'Ingresar',
+                        loadingLabel: 'Ingresando...',
+                        loading: loading,
+                        onPressed: () {},
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(TaxiyaSkeletonBox), findsOneWidget);
+        expect(find.text('Ingresar'), findsOneWidget);
+
+        setLocal(() => loading = true);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Ingresando...'), findsOneWidget);
+        expect(find.byIcon(Icons.local_taxi_rounded), findsOneWidget);
+      },
+    );
   });
 }
 

@@ -171,3 +171,23 @@ final driverTtsEnabledProvider =
     NotifierProvider<DriverTtsEnabledNotifier, bool>(
       DriverTtsEnabledNotifier.new,
     );
+
+/// Estado persistido de bienvenida visual (4 diapositivas + permisos) en Conductores.
+class DriverWelcomeOnboardingNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    return ref.watch(hiveCacheProvider).driverWelcomeOnboardingCompleted;
+  }
+
+  Future<void> setCompleted(bool completed) async {
+    state = completed;
+    await ref
+        .read(hiveCacheProvider)
+        .setDriverWelcomeOnboardingCompleted(completed);
+  }
+}
+
+final driverWelcomeOnboardingProvider =
+    NotifierProvider<DriverWelcomeOnboardingNotifier, bool>(
+      DriverWelcomeOnboardingNotifier.new,
+    );

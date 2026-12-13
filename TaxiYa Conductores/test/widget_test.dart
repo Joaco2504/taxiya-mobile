@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:taxiya_conductores/src/features/battery/driver_background_diagnostic_screen.dart';
 import 'package:taxiya_conductores/src/features/documents/driver_document_alerts_banner.dart';
+import 'package:taxiya_conductores/src/features/onboarding/driver_welcome_onboarding_screen.dart';
 import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_controller.dart';
 import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_screen.dart';
 import 'package:taxiya_conductores/src/features/trips/driver_trip_widgets.dart';
+import 'package:taxiya_conductores/src/screens/driver_auth_screen.dart';
+import 'package:taxiya_conductores/src/screens/driver_onboarding_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_status_gate_screen.dart';
 import 'package:taxiya_conductores/src/services/driver_tts_service.dart';
+import 'package:taxiya_conductores/src/widgets/driver_home_skeleton.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 void main() {
@@ -368,4 +373,228 @@ void main() {
       expect(find.text('Guardar tarifas locales'), findsOneWidget);
     },
   );
+
+  test('UX-1: detectDriverPhoneBrand classifies Xiaomi, Motorola, Samsung and other', () {
+    expect(detectDriverPhoneBrand('Xiaomi'), DriverPhoneBrand.xiaomi);
+    expect(detectDriverPhoneBrand('Redmi Note 13'), DriverPhoneBrand.xiaomi);
+    expect(detectDriverPhoneBrand('POCO X6'), DriverPhoneBrand.xiaomi);
+    expect(detectDriverPhoneBrand('motorola edge'), DriverPhoneBrand.motorola);
+    expect(detectDriverPhoneBrand('samsung galaxy'), DriverPhoneBrand.samsung);
+    expect(detectDriverPhoneBrand('TCL 40'), DriverPhoneBrand.other);
+  });
+
+  testWidgets(
+    'UX-1: DriverAuthScreen removes SegmentedButton, shows register link & Crear cuenta flow',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            supabaseClientProvider.overrideWithValue(_FakeSupabaseClient()),
+            localitiesProvider.overrideWith(
+              (_) async => const <Locality>[
+                Locality(
+                  id: 'loc-belen',
+                  name: 'Belén',
+                  province: 'Catamarca',
+                  center: GeoPoint(lat: -27.6514, lng: -67.0286),
+                  radiusKm: 12.0,
+                  isActive: true,
+                ),
+                Locality(
+                  id: 'loc-andal',
+                  name: 'Andalgalá',
+                  province: 'Catamarca',
+                  center: GeoPoint(lat: -27.5819, lng: -66.3161),
+                  radiusKm: 12.0,
+                  isActive: true,
+                ),
+              ],
+            ),
+          ],
+          child: MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: const DriverAuthScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SegmentedButton<bool>), findsNothing);
+      expect(find.text('Ingresar'), findsOneWidget);
+      expect(find.text('¿No tenés cuenta? Registrate acá'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.text('¿No tenés cuenta? Registrate acá'),
+      );
+      await tester.tap(find.text('¿No tenés cuenta? Registrate acá'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Crear cuenta'), findsOneWidget);
+      expect(find.text('Nombre y apellido'), findsOneWidget);
+      expect(find.text('Celular'), findsOneWidget);
+    },
+  );
+
+  testWidgets('UX-1: DriverHomeSkeleton renders pulsing placeholders cleanly', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: TaxiyaTheme.light,
+        home: const DriverHomeSkeleton(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Preparando mapa y datos...'), findsOneWidget);
+  });
+
+  testWidgets(
+    'UX-1: DriverOnboardingScreen starts on Paso 1 de 3 with DNI and advances to Paso 2 de 3',
+    (WidgetTester tester) async {
+      const pendingProfile = Profile(
+        id: 'drv-onb-1',
+        fullName: 'Carlos Mendoza',
+        phone: '+5493835412345',
+        email: 'carlos@taxiya.ar',
+        role: TaxiyaRole.driver,
+        accountStatus: TaxiyaAccountStatus.pending,
+        localityId: 'loc-belen',
+        avatarUrl: null,
+        subscriptionTier: SubscriptionTier.free,
+        subscriptionExpiresAt: null,
+        fcmToken: null,
+        themeMode: 'light',
+        notifyPromos: true,
+        createdAt: null,
+        updatedAt: null,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            hiveCacheProvider.overrideWithValue(_InMemoryOnboardingCache()),
+            localitiesProvider.overrideWith(
+              (_) async => const <Locality>[
+                Locality(
+                  id: 'loc-belen',
+                  name: 'Belén',
+                  province: 'Catamarca',
+                  center: GeoPoint(lat: -27.6514, lng: -67.0286),
+                  radiusKm: 12.0,
+                  isActive: true,
+                ),
+              ],
+            ),
+            taxiCompaniesProvider.overrideWith(
+              (_) async => const <TaxiCompany>[],
+            ),
+          ],
+          child: MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: const DriverOnboardingScreen(profile: pendingProfile),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Paso 1 de 3 · Tus datos y modalidad'),
+        findsOneWidget,
+      );
+      expect(find.text('DNI del titular'), findsOneWidget);
+      expect(find.text('Siguiente'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'DNI del titular'),
+        '30123456',
+      );
+      await tester.tap(find.text('Siguiente'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Paso 2 de 3 · Tu vehículo'), findsOneWidget);
+      expect(find.text('Foto frontal o lateral del auto'), findsOneWidget);
+      expect(find.text('Anterior'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'UX-1: DriverWelcomeOnboardingScreen walks 4 slides into Permissions/Battery Assistant',
+    (WidgetTester tester) async {
+      const channel = MethodChannel(
+        'ar.com.taxiya.conductores/device_settings',
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+        switch (call.method) {
+          case 'hasBackgroundLocationPermission':
+            return false;
+          case 'isIgnoringBatteryOptimizations':
+            return false;
+          case 'getDeviceManufacturer':
+            return 'Xiaomi';
+          default:
+            return null;
+        }
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      var finished = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: DriverWelcomeOnboardingScreen(
+            onFinished: () => finished = true,
+            manufacturerLoader: () async => 'Xiaomi',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Conexión en vivo y mapa libre'), findsOneWidget);
+      expect(find.text('Omitir'), findsOneWidget);
+
+      await tester.tap(find.text('Siguiente'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Aceptá con un toque y lectura por voz'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Siguiente'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Ocupado en la calle y taxímetro privado'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Siguiente'));
+      await tester.pumpAndSettle();
+      expect(find.text('30 insignias y Turno Nocturno'), findsOneWidget);
+      expect(find.text('Configurar permisos'), findsOneWidget);
+
+      await tester.tap(find.text('Configurar permisos'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Evitar cierre en segundo plano'), findsOneWidget);
+      expect(find.text('Empezar a manejar'), findsOneWidget);
+
+      await tester.tap(find.text('Empezar a manejar'));
+      await tester.pump();
+      expect(finished, isTrue);
+    },
+  );
+}
+
+class _FakeSupabaseClient extends Fake implements SupabaseClient {}
+
+class _InMemoryOnboardingCache extends HiveCacheService {
+  @override
+  String? get driverMobileUnit => null;
+
+  @override
+  Future<void> setDriverMobileUnit(String? value) async {}
 }

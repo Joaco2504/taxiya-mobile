@@ -7,12 +7,14 @@ import 'package:taxiya_core/taxiya_core.dart';
 
 import '../features/battery/driver_background_diagnostic_screen.dart';
 import '../features/documents/driver_document_alerts_banner.dart';
+import '../features/onboarding/driver_welcome_onboarding_screen.dart';
 import '../features/stats/driver_performance_screen.dart';
 import '../features/support/driver_help_screen.dart';
 import '../providers/driver_providers.dart';
 import '../services/driver_location_service.dart';
 import '../services/driver_tts_service.dart';
 import '../services/image_upload_helper.dart';
+import '../widgets/driver_home_skeleton.dart';
 
 /// Configuración del chofer: perfil, avatar, tema, notificaciones y privacidad pública.
 class DriverSettingsScreen extends ConsumerStatefulWidget {
@@ -309,7 +311,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
     );
 
     if (profile == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const DriverHomeSkeleton();
     }
     _syncControllers(profile);
     _syncExpiries(details);
@@ -742,6 +744,20 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
               },
               icon: const Icon(Icons.help_outline_rounded),
               label: const Text('Ayuda y guía de uso'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DriverWelcomeOnboardingScreen(
+                      onFinished: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.slideshow_rounded),
+              label: const Text('Ver guía rápida de bienvenida'),
             ),
             const SizedBox(height: 14),
             Card(

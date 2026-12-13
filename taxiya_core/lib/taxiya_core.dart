@@ -29,3 +29,4 @@ export 'src/widgets/taxiya_emergency_sheet.dart';
 export 'src/widgets/taxiya_help_screen.dart';
 export 'src/widgets/taxiya_selector_field.dart';
 export 'src/widgets/taxiya_trip_chat_sheet.dart';
+export 'src/widgets/taxiya_ux_widgets.dart';

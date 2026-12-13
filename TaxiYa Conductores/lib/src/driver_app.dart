@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import 'features/onboarding/driver_welcome_onboarding_screen.dart';
 import 'providers/driver_providers.dart';
 import 'screens/driver_auth_screen.dart';
 import 'screens/driver_home_screen.dart';
 import 'screens/driver_onboarding_screen.dart';
 import 'screens/driver_status_gate_screen.dart';
 import 'services/driver_location_service.dart';
+import 'widgets/driver_home_skeleton.dart';
 
 /// Aplicación principal de TaxiYa Conductores.
 class DriverApp extends ConsumerWidget {
@@ -42,7 +46,7 @@ class _DriverRootGateState extends ConsumerState<_DriverRootGate> {
     final authAsync = ref.watch(authStateStreamProvider);
     final user = authAsync.value;
     if (authAsync.isLoading && user == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const DriverHomeSkeleton();
     }
     if (user == null) {
       return const DriverAuthScreen();
@@ -51,12 +55,11 @@ class _DriverRootGateState extends ConsumerState<_DriverRootGate> {
     final profileAsync = ref.watch(currentProfileProvider);
     final profile = profileAsync.value;
     final activeTrip = ref.watch(activeDriverTripProvider).value;
+    final welcomeCompleted = ref.watch(driverWelcomeOnboardingProvider);
 
     Widget content;
     if (profileAsync.isLoading && profile == null) {
-      content = const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      content = const DriverHomeSkeleton();
     } else if (profile == null) {
       content = _DriverProfileSyncScreen(
         onRetry: () => ref.invalidate(currentProfileProvider),
@@ -74,9 +77,7 @@ class _DriverRootGateState extends ConsumerState<_DriverRootGate> {
       final detailsAsync = ref.watch(driverDetailsProvider);
       final details = detailsAsync.value;
       if (detailsAsync.isLoading && details == null) {
-        content = const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        );
+        content = const DriverHomeSkeleton();
       } else if (_editingDossier ||
           details == null ||
           !details.hasCompleteDossier) {
@@ -92,6 +93,16 @@ class _DriverRootGateState extends ConsumerState<_DriverRootGate> {
           profile: profile,
           details: details,
           onEditDossier: () => setState(() => _editingDossier = true),
+        );
+      } else if (!welcomeCompleted) {
+        content = DriverWelcomeOnboardingScreen(
+          onFinished: () {
+            unawaited(
+              ref
+                  .read(driverWelcomeOnboardingProvider.notifier)
+                  .setCompleted(true),
+            );
+          },
         );
       } else {
         content = DriverHomeScreen(
@@ -132,8 +143,12 @@ class _DriverProfileSyncScreen extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 18),
+                  Icon(
+                    Icons.sync_rounded,
+                    size: 46,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(height: 16),
                   Text(
                     'Preparando tu perfil de chofer',
                     textAlign: TextAlign.center,
