@@ -11,10 +11,13 @@ dependencies:
   flutter:
     sdk: flutter
   audioplayers: ^6.8.1
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
   flutter_riverpod: ^3.5.0
   google_mobile_ads: ^9.2.0
   hive_flutter: ^1.1.0
   intl: ^0.20.2
+  package_info_plus: ^10.2.2
   purchases_flutter: ^11.0.4
   supabase_flutter: ^2.18.3
   url_launcher: ^6.3.3

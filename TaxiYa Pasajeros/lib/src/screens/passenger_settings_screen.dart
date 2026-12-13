@@ -66,17 +66,20 @@ class _PassengerSettingsScreenState
         'locality_id': ?_selectedLocalityId,
       });
 
-      final currentAuthEmail =
-          ref.read(supabaseClientProvider).auth.currentUser?.email;
+      final currentAuthEmail = ref
+          .read(supabaseClientProvider)
+          .auth
+          .currentUser
+          ?.email;
       if (currentAuthEmail != null &&
           currentAuthEmail.toLowerCase() != email.toLowerCase()) {
         await repo.updateAuthEmail(email);
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Guardamos tus cambios.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Guardamos tus cambios.')));
       }
     } catch (_) {
       if (mounted) {
@@ -140,10 +143,7 @@ class _PassengerSettingsScreenState
     }
   }
 
-  Future<void> _selectPreset(
-    Profile profile,
-    TaxiyaPresetAvatar preset,
-  ) async {
+  Future<void> _selectPreset(Profile profile, TaxiyaPresetAvatar preset) async {
     try {
       await ref.read(taxiyaRepositoryProvider).updateProfileFields(
         profile.id,
@@ -198,9 +198,7 @@ class _PassengerSettingsScreenState
                             children: [
                               Text(
                                 'Tu foto o avatar',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
+                                style: Theme.of(context).textTheme.titleMedium
                                     ?.copyWith(fontWeight: FontWeight.w700),
                               ),
                               const SizedBox(height: 6),
@@ -276,10 +274,9 @@ class _PassengerSettingsScreenState
                   children: [
                     Text(
                       'Tus datos y localidad',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -300,9 +297,7 @@ class _PassengerSettingsScreenState
                     TextField(
                       controller: _phoneCtrl,
                       keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                        labelText: 'Celular',
-                      ),
+                      decoration: const InputDecoration(labelText: 'Celular'),
                     ),
                     if (localities.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -327,13 +322,16 @@ class _PassengerSettingsScreenState
                     ],
                     const SizedBox(height: 14),
                     FilledButton(
-                      onPressed:
-                          _savingProfile ? null : () => _saveProfile(profile),
+                      onPressed: _savingProfile
+                          ? null
+                          : () => _saveProfile(profile),
                       child: _savingProfile
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                              ),
                             )
                           : const Text('Guardar cambios'),
                     ),
@@ -406,10 +404,9 @@ class _PassengerSettingsScreenState
                   children: [
                     Text(
                       'Tema visual',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 10),
                     SegmentedButton<ThemeMode>(
@@ -447,10 +444,9 @@ class _PassengerSettingsScreenState
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                     child: Text(
                       'Preferencias de notificaciones',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   SwitchListTile(
@@ -508,10 +504,14 @@ class _PassengerSettingsScreenState
                 side: BorderSide(color: colors.error),
               ),
               onPressed: () async {
-                await ref.read(supabaseClientProvider).auth.signOut();
-                await ref.read(hiveCacheProvider).clearUserCache();
+                await ref
+                    .read(corePlatformServiceProvider)
+                    .signOutCleanly(cache: ref.read(hiveCacheProvider));
+                ref.read(coreGateStateProvider.notifier).reset();
                 if (context.mounted) {
-                  Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
+                  Navigator.of(
+                    context,
+                  ).popUntil((Route<dynamic> r) => r.isFirst);
                 }
               },
               icon: const Icon(Icons.logout_rounded),

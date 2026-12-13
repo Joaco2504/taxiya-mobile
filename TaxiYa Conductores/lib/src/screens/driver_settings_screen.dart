@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import '../features/battery/driver_background_diagnostic_screen.dart';
 import '../features/stats/driver_performance_screen.dart';
 import '../features/support/driver_help_screen.dart';
 import '../providers/driver_providers.dart';
@@ -11,10 +14,7 @@ import '../services/image_upload_helper.dart';
 
 /// Configuración del chofer: perfil, avatar, tema, notificaciones y privacidad pública.
 class DriverSettingsScreen extends ConsumerStatefulWidget {
-  const DriverSettingsScreen({
-    super.key,
-    required this.onEditDossier,
-  });
+  const DriverSettingsScreen({super.key, required this.onEditDossier});
 
   final VoidCallback onEditDossier;
 
@@ -23,16 +23,43 @@ class DriverSettingsScreen extends ConsumerStatefulWidget {
       _DriverSettingsScreenState();
 }
 
-class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
+class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
+    with WidgetsBindingObserver {
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   bool _initialized = false;
   bool _savingProfile = false;
   bool _uploadingAvatar = false;
+  DriverBackgroundHealth _backgroundHealth = const DriverBackgroundHealth(
+    hasBackgroundLocation: true,
+    ignoringBatteryOptimizations: true,
+    manufacturer: '',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refreshBackgroundHealth());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshBackgroundHealth());
+    }
+  }
+
+  Future<void> _refreshBackgroundHealth() async {
+    final health = await DriverDeviceSettingsBridge.inspectHealth();
+    if (!mounted) return;
+    setState(() => _backgroundHealth = health);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _phoneCtrl.dispose();
@@ -54,9 +81,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
 
     if (fullName.length < 3 || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Revisá tu nombre y correo electrónico.'),
-        ),
+        const SnackBar(content: Text('Revisá tu nombre y correo electrónico.')),
       );
       return;
     }
@@ -70,17 +95,20 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
         'phone': phone,
       });
 
-      final currentAuthEmail =
-          ref.read(supabaseClientProvider).auth.currentUser?.email;
+      final currentAuthEmail = ref
+          .read(supabaseClientProvider)
+          .auth
+          .currentUser
+          ?.email;
       if (currentAuthEmail != null &&
           currentAuthEmail.toLowerCase() != email.toLowerCase()) {
         await repo.updateAuthEmail(email);
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Guardamos tus cambios.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Guardamos tus cambios.')));
       }
     } catch (_) {
       if (mounted) {
@@ -165,9 +193,13 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
   }
 
   Future<void> _signOut() async {
-    await DriverLocationController.stopBackgroundService();
-    await ref.read(supabaseClientProvider).auth.signOut();
-    await ref.read(hiveCacheProvider).clearUserCache();
+    await ref
+        .read(corePlatformServiceProvider)
+        .signOutCleanly(
+          cache: ref.read(hiveCacheProvider),
+          beforeSignOut: DriverLocationController.stopBackgroundService,
+        );
+    ref.read(coreGateStateProvider.notifier).reset();
     if (mounted) {
       Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
     }
@@ -217,9 +249,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                             children: [
                               Text(
                                 'Foto o avatar visible',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
+                                style: Theme.of(context).textTheme.titleMedium
                                     ?.copyWith(fontWeight: FontWeight.w700),
                               ),
                               const SizedBox(height: 6),
@@ -295,10 +325,9 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                   children: [
                     Text(
                       'Tus datos personales',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -333,7 +362,9 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                           ? const SizedBox(
                               width: 20,
                               height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                              ),
                             )
                           : const Text('Guardar datos'),
                     ),
@@ -350,10 +381,9 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                   children: [
                     Text(
                       'Apariencia',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 10),
                     SegmentedButton<ThemeMode>(
@@ -391,10 +421,9 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                     child: Text(
                       'Notificaciones',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   SwitchListTile(
@@ -436,9 +465,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                       child: Text(
                         'Privacidad en el mapa',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
+                        style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -540,15 +567,26 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => const TaxiyaPlansScreen(
-                            role: TaxiyaRole.driver,
-                          ),
+                          builder: (_) =>
+                              const TaxiyaPlansScreen(role: TaxiyaRole.driver),
                         ),
                       );
                     },
                   ),
                 ],
               ),
+            ),
+            const SizedBox(height: 14),
+            DriverBackgroundHealthCard(
+              health: _backgroundHealth,
+              onOpenDiagnostic: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DriverBackgroundDiagnosticScreen(),
+                  ),
+                );
+                await _refreshBackgroundHealth();
+              },
             ),
             const SizedBox(height: 14),
             Card(
@@ -562,9 +600,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen> {
                         Expanded(
                           child: Text(
                             'Sonido de nuevos pedidos',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
+                            style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700),
                           ),
                         ),

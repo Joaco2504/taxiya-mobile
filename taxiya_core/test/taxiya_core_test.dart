@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 void main() {
@@ -40,26 +42,35 @@ void main() {
   });
 
   group('Catalogs, Models & Date formatting', () {
-    test('provides 12 passenger and 12 driver avatars with package asset paths', () {
-      expect(TaxiyaAvatars.passengerCatalog.length, 12);
-      expect(TaxiyaAvatars.driverCatalog.length, 12);
-      expect(TaxiyaAvatars.allCatalog.length, 24);
-      expect(
-        TaxiyaAvatars.passengerCatalog.first.assetPath,
-        'packages/taxiya_core/assets/avatars/pasajero_masc_1.png',
-      );
-      expect(
-        TaxiyaAvatars.driverCatalog.first.assetPath,
-        'packages/taxiya_core/assets/avatars/conductor_masc_1.png',
-      );
-      expect(TaxiyaAvatars.fromUri('preset://pasajero_fem_6')?.fileName,
-          'pasajero_fem_6.png');
-      expect(TaxiyaAvatars.fromUri('preset://conductor_fem_4')?.fileName,
-          'conductor_fem_4.png');
-      expect(TaxiyaAvatars.fromUri('preset://avatar_01')?.id,
-          'conductor_masc_1');
-      expect(TaxiyaAvatars.fromUri('preset://unknown'), isNull);
-    });
+    test(
+      'provides 12 passenger and 12 driver avatars with package asset paths',
+      () {
+        expect(TaxiyaAvatars.passengerCatalog.length, 12);
+        expect(TaxiyaAvatars.driverCatalog.length, 12);
+        expect(TaxiyaAvatars.allCatalog.length, 24);
+        expect(
+          TaxiyaAvatars.passengerCatalog.first.assetPath,
+          'packages/taxiya_core/assets/avatars/pasajero_masc_1.png',
+        );
+        expect(
+          TaxiyaAvatars.driverCatalog.first.assetPath,
+          'packages/taxiya_core/assets/avatars/conductor_masc_1.png',
+        );
+        expect(
+          TaxiyaAvatars.fromUri('preset://pasajero_fem_6')?.fileName,
+          'pasajero_fem_6.png',
+        );
+        expect(
+          TaxiyaAvatars.fromUri('preset://conductor_fem_4')?.fileName,
+          'conductor_fem_4.png',
+        );
+        expect(
+          TaxiyaAvatars.fromUri('preset://avatar_01')?.id,
+          'conductor_masc_1',
+        );
+        expect(TaxiyaAvatars.fromUri('preset://unknown'), isNull);
+      },
+    );
 
     test('parses DriverDetails dni and checks hasCompleteDossier', () {
       final complete = DriverDetails.fromJson(<String, dynamic>{
@@ -93,7 +104,10 @@ void main() {
 
     test('detects Turno Nocturno window 00:00 to 06:00', () {
       expect(TaxiyaDateUtils.isNightShift(DateTime(2026, 1, 1, 2, 30)), isTrue);
-      expect(TaxiyaDateUtils.isNightShift(DateTime(2026, 1, 1, 14, 0)), isFalse);
+      expect(
+        TaxiyaDateUtils.isNightShift(DateTime(2026, 1, 1, 14, 0)),
+        isFalse,
+      );
       expect(
         TaxiyaDateUtils.formatDateAr(DateTime(2026, 11, 17)),
         '17/11/2026',
@@ -102,42 +116,54 @@ void main() {
   });
 
   group('Phase 4 Trip, Gamification, Audio & External Launchers', () {
-    test('parses Trip with Fase 4 statuses, round-trip wait_minutes and chat 15m lock', () {
-      final now = DateTime.now();
-      final recentCompleted = Trip.fromJson(<String, dynamic>{
-        'id': 't1',
-        'passenger_id': 'p1',
-        'driver_id': 'd1',
-        'locality_id': 'loc1',
-        'status': 'completed',
-        'origin_address': 'Plaza Olmos',
-        'origin_point': 'SRID=4326;POINT(-67.0286 -27.6514)',
-        'dest_address': 'Hospital Belén',
-        'dest_point': 'SRID=4326;POINT(-67.0300 -27.6540)',
-        'is_round_trip': true,
-        'wait_minutes': 15,
-        'completed_at': now.subtract(const Duration(minutes: 10)).toIso8601String(),
-        'created_at': now.subtract(const Duration(minutes: 20)).toIso8601String(),
-      });
-      expect(recentCompleted.status, TripStatus.completed);
-      expect(recentCompleted.isRoundTrip, isTrue);
-      expect(recentCompleted.waitMinutes, 15);
-      expect(recentCompleted.isChatWritable, isTrue);
+    test(
+      'parses Trip with Fase 4 statuses, round-trip wait_minutes and chat 15m lock',
+      () {
+        final now = DateTime.now();
+        final recentCompleted = Trip.fromJson(<String, dynamic>{
+          'id': 't1',
+          'passenger_id': 'p1',
+          'driver_id': 'd1',
+          'locality_id': 'loc1',
+          'status': 'completed',
+          'origin_address': 'Plaza Olmos',
+          'origin_point': 'SRID=4326;POINT(-67.0286 -27.6514)',
+          'dest_address': 'Hospital Belén',
+          'dest_point': 'SRID=4326;POINT(-67.0300 -27.6540)',
+          'is_round_trip': true,
+          'wait_minutes': 15,
+          'completed_at': now
+              .subtract(const Duration(minutes: 10))
+              .toIso8601String(),
+          'created_at': now
+              .subtract(const Duration(minutes: 20))
+              .toIso8601String(),
+        });
+        expect(recentCompleted.status, TripStatus.completed);
+        expect(recentCompleted.isRoundTrip, isTrue);
+        expect(recentCompleted.waitMinutes, 15);
+        expect(recentCompleted.isChatWritable, isTrue);
 
-      final oldCancelled = Trip.fromJson(<String, dynamic>{
-        'id': 't2',
-        'passenger_id': 'p1',
-        'driver_id': 'd1',
-        'status': 'cancelled',
-        'completed_at': now.subtract(const Duration(minutes: 18)).toIso8601String(),
-      });
-      expect(oldCancelled.status, TripStatus.cancelled);
-      expect(oldCancelled.isChatWritable, isFalse);
+        final oldCancelled = Trip.fromJson(<String, dynamic>{
+          'id': 't2',
+          'passenger_id': 'p1',
+          'driver_id': 'd1',
+          'status': 'cancelled',
+          'completed_at': now
+              .subtract(const Duration(minutes: 18))
+              .toIso8601String(),
+        });
+        expect(oldCancelled.status, TripStatus.cancelled);
+        expect(oldCancelled.isChatWritable, isFalse);
 
-      expect(TripStatus.fromString('searching'), TripStatus.searching);
-      expect(TripStatus.fromString('in_door'), TripStatus.inDoor);
-      expect(TripStatus.fromString('waiting_return'), TripStatus.waitingReturn);
-    });
+        expect(TripStatus.fromString('searching'), TripStatus.searching);
+        expect(TripStatus.fromString('in_door'), TripStatus.inDoor);
+        expect(
+          TripStatus.fromString('waiting_return'),
+          TripStatus.waitingReturn,
+        );
+      },
+    );
 
     test('evaluates scheduled dispatch 30-minute threshold accurately', () {
       final refNow = DateTime(2026, 11, 18, 10, 0);
@@ -218,8 +244,14 @@ void main() {
       expect(stats.noCancelStreak, 20);
       expect(stats.averageRating, 5.0);
       expect(stats.earnedBadgeCodes, containsAll(DriverBadgeCode.values));
-      expect(stats.badgeProgress[DriverBadgeCode.punctual]?.currentLevel, BadgeLevel.cobre);
-      expect(stats.badgeProgress[DriverBadgeCode.nightShift]?.currentLevel, BadgeLevel.madera);
+      expect(
+        stats.badgeProgress[DriverBadgeCode.punctual]?.currentLevel,
+        BadgeLevel.cobre,
+      );
+      expect(
+        stats.badgeProgress[DriverBadgeCode.nightShift]?.currentLevel,
+        BadgeLevel.madera,
+      );
       expect(stats.maxPriorityAdvantageSeconds, 2);
       expect(stats.hasOrderPriorityReward, isTrue);
       expect(stats.hasGoldBorderReward, isFalse);
@@ -288,95 +320,507 @@ void main() {
   });
 
   group('Phase 5 Badges, Subscriptions, Ads & Heat Analytics', () {
-    test('all 30 badge PNG assets exist in assets/badges matching code & level', () {
-      for (final code in DriverBadgeCode.values) {
-        for (final level in BadgeLevel.unlockableLevels) {
-          final fileName = code.assetFileName(level);
-          final file = File('assets/badges/$fileName');
-          expect(
-            file.existsSync(),
-            isTrue,
-            reason: 'Falta archivo oficial de insignia: assets/badges/$fileName',
+    test(
+      'all 30 badge PNG assets exist in assets/badges matching code & level',
+      () {
+        for (final code in DriverBadgeCode.values) {
+          for (final level in BadgeLevel.unlockableLevels) {
+            final fileName = code.assetFileName(level);
+            final file = File('assets/badges/$fileName');
+            expect(
+              file.existsSync(),
+              isTrue,
+              reason:
+                  'Falta archivo oficial de insignia: assets/badges/$fileName',
+            );
+          }
+        }
+      },
+    );
+
+    test(
+      'parses CoreBannerAd safely and preserves FavoriteDriver priority coding',
+      () {
+        final coreBanner = CoreBannerAd.tryParse(<String, dynamic>{
+          'campaign_id': 'ad1',
+          'title': 'Despensa Belén',
+          'image_url': 'https://example.com/ad.webp',
+          'action_type': 'whatsapp',
+          'action_value': '3835400111',
+          'is_house_ad': false,
+        });
+        expect(coreBanner, isNotNull);
+        expect(coreBanner!.campaignId, 'ad1');
+        expect(coreBanner.actionLabelAr, 'WhatsApp');
+
+        final encoded = TaxiyaTripPriorityUtils.encodePreferredDrivers(
+          const <String>['drv-1', 'drv-2', 'drv-1'],
+        );
+        expect(encoded, 'fav:drv-1,drv-2');
+        expect(TaxiyaTripPriorityUtils.parsePreferredDrivers(encoded), <String>[
+          'drv-1',
+          'drv-2',
+        ]);
+        expect(TaxiyaTripPriorityUtils.isRealCancelReason(encoded), isFalse);
+        expect(
+          TaxiyaTripPriorityUtils.isRealCancelReason('Demora en origen'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'Phase 6A: parses claim_trip RPC responses, Trip event_log/arrived_at/updated_at, and sorts offline queue',
+      () {
+        expect(TaxiyaRepository.parseClaimTripResponse(null), isNull);
+        expect(
+          TaxiyaRepository.parseClaimTripResponse(const <dynamic>[]),
+          isNull,
+        );
+
+        final claimed = TaxiyaRepository.parseClaimTripResponse(<dynamic>[
+          <String, dynamic>{
+            'id': 't-claim-1',
+            'passenger_id': 'p1',
+            'driver_id': 'd1',
+            'locality_id': 'loc1',
+            'status': 'accepted',
+            'origin_address': 'Plaza Belén',
+            'arrived_at': '2026-12-12T10:05:00Z',
+            'updated_at': '2026-12-12T10:06:00Z',
+            'event_log': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'status': 'searching',
+                'actor': 'passenger',
+                'timestamp': '2026-12-12T10:00:00Z',
+              },
+              <String, dynamic>{
+                'status': 'accepted',
+                'actor': 'driver',
+                'timestamp': '2026-12-12T10:02:00Z',
+              },
+            ],
+          },
+        ]);
+        expect(claimed, isNotNull);
+        expect(claimed!.driverId, 'd1');
+        expect(claimed.arrivedAt, isNotNull);
+        expect(claimed.updatedAt, isNotNull);
+        expect(claimed.eventLog.length, 2);
+        expect(claimed.eventLog.last.status, 'accepted');
+
+        final sorted = TaxiyaRepository.sortMutationsChronologically(
+          <Map<String, dynamic>>[
+            <String, dynamic>{
+              'trip_id': 't1',
+              'created_at': '2026-12-12T10:15:00Z',
+              'event': <String, dynamic>{
+                'status': 'completed',
+                'actor': 'driver',
+                'timestamp': '2026-12-12T10:15:00Z',
+                'offline': true,
+              },
+            },
+            <String, dynamic>{
+              'trip_id': 't1',
+              'created_at': '2026-12-12T10:05:00Z',
+              'event': <String, dynamic>{
+                'status': 'in_door',
+                'actor': 'driver',
+                'timestamp': '2026-12-12T10:05:00Z',
+                'offline': true,
+              },
+            },
+            <String, dynamic>{
+              'trip_id': 't1',
+              'created_at': '2026-12-12T10:07:00Z',
+              'event': <String, dynamic>{
+                'status': 'in_progress',
+                'actor': 'driver',
+                'timestamp': '2026-12-12T10:07:00Z',
+                'offline': true,
+              },
+            },
+          ],
+        );
+        expect(
+          sorted.map((e) => (e['event'] as Map)['status']).toList(),
+          <String>['in_door', 'in_progress', 'completed'],
+        );
+      },
+    );
+
+    test(
+      'Phase 6A: DriverGhostWatchdogEvaluator pauses during 4G outage (>45s) and builds emergency SMS URI',
+      () {
+        final watchdog = DriverGhostWatchdogEvaluator();
+        const origin = GeoPoint(lat: -27.6514, lng: -67.0286);
+        const stagnantDriver = GeoPoint(lat: -27.6650, lng: -67.0286);
+        var now = DateTime(2026, 12, 12, 12, 0, 0);
+
+        // Inicia seguimiento con conexión fresca (<45s)
+        var decision = watchdog.evaluate(
+          tripId: 't-ghost',
+          origin: origin,
+          driverLocation: stagnantDriver,
+          lastLocationAt: now,
+          gpsSyncError: false,
+          now: now,
+        );
+        expect(decision.hasRecentConnection, isTrue);
+        expect(decision.shouldAutoRelease, isFalse);
+
+        // Acumula 190 s con señal activa -> avisa 3 min, sin liberar
+        for (var i = 0; i < 19; i++) {
+          now = now.add(const Duration(seconds: 10));
+          decision = watchdog.evaluate(
+            tripId: 't-ghost',
+            origin: origin,
+            driverLocation: stagnantDriver,
+            lastLocationAt: now.subtract(const Duration(seconds: 5)),
+            gpsSyncError: false,
+            now: now,
           );
         }
-      }
-    });
+        expect(decision.connectedStagnantSeconds, 190);
+        expect(decision.shouldAutoRelease, isFalse);
 
-    test('validates AdBanner date window and FavoriteDriver priority coding', () {
-      final today = DateTime(2026, 11, 18, 15, 0);
-      final activeBanner = AdBanner.fromJson(<String, dynamic>{
-        'id': 'ad1',
-        'locality_id': 'loc1',
-        'business_name': 'Despensa Belén',
-        'image_url': 'https://example.com/ad.png',
-        'action_type': 'whatsapp',
-        'action_target': '3835400111',
-        'start_date': '2026-11-01',
-        'end_date': '2026-11-25',
-        'is_paid': true,
-        'is_active': true,
-        'clicks_count': 4,
-      });
-      expect(activeBanner.isCurrentlyRunning(today), isTrue);
-      expect(activeBanner.isWhatsAppAction, isTrue);
+        // Se corta 4G por 3 minutos (`last_location_at` >= 45s): NO avanza contador ni libera
+        final staleSync = now;
+        for (var i = 0; i < 18; i++) {
+          now = now.add(const Duration(seconds: 10));
+          decision = watchdog.evaluate(
+            tripId: 't-ghost',
+            origin: origin,
+            driverLocation: stagnantDriver,
+            lastLocationAt: staleSync,
+            gpsSyncError: true,
+            now: now,
+          );
+        }
+        expect(decision.hasRecentConnection, isFalse);
+        expect(decision.pausedByOfflineSignal, isTrue);
+        expect(decision.shouldAutoRelease, isFalse);
+        expect(decision.connectedStagnantSeconds, 190);
 
-      final expiredBanner = AdBanner.fromJson(<String, dynamic>{
-        'id': 'ad2',
-        'locality_id': 'loc1',
-        'business_name': 'Comercio Vencido',
-        'image_url': '',
-        'action_type': 'web',
-        'action_target': 'https://example.com',
-        'end_date': '2026-11-10',
-        'is_paid': true,
-        'is_active': true,
-      });
-      expect(expiredBanner.isCurrentlyRunning(today), isFalse);
+        // Recién después de recuperar conexión y superar 240s conectados libera
+        for (var i = 0; i < 6; i++) {
+          now = now.add(const Duration(seconds: 10));
+          decision = watchdog.evaluate(
+            tripId: 't-ghost',
+            origin: origin,
+            driverLocation: stagnantDriver,
+            lastLocationAt: now.subtract(const Duration(seconds: 3)),
+            gpsSyncError: false,
+            now: now,
+          );
+        }
+        expect(decision.shouldAutoRelease, isTrue);
 
-      final encoded = TaxiyaTripPriorityUtils.encodePreferredDrivers(
-        const <String>['drv-1', 'drv-2', 'drv-1'],
-      );
-      expect(encoded, 'fav:drv-1,drv-2');
-      expect(
-        TaxiyaTripPriorityUtils.parsePreferredDrivers(encoded),
-        <String>['drv-1', 'drv-2'],
-      );
-      expect(TaxiyaTripPriorityUtils.isRealCancelReason(encoded), isFalse);
-      expect(
-        TaxiyaTripPriorityUtils.isRealCancelReason('Demora en origen'),
-        isTrue,
-      );
-    });
+        final smsUri = TaxiyaExternalLauncher.buildEmergencySmsUri(
+          body: 'EMERGENCIA GPS -27.65140, -67.02860',
+        );
+        expect(smsUri.scheme, 'sms');
+        expect(smsUri.queryParameters['body'], contains('EMERGENCIA GPS'));
+      },
+    );
 
-    test('synthesizes distinct WAV tones for all DriverOrderSoundPreset modes and computes heat zones', () {
-      for (final preset in DriverOrderSoundPreset.values) {
-        final bytes = TaxiyaSoundGenerator.buildTripRequestRingWav(preset);
-        expect(bytes.length, greaterThan(44));
-        expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
-      }
+    test(
+      'synthesizes distinct WAV tones for all DriverOrderSoundPreset modes and computes heat zones',
+      () {
+        for (final preset in DriverOrderSoundPreset.values) {
+          final bytes = TaxiyaSoundGenerator.buildTripRequestRingWav(preset);
+          expect(bytes.length, greaterThan(44));
+          expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
+        }
 
-      final landmarks = <Landmark>[
-        Landmark(
-          id: 'lm1',
-          localityId: 'loc1',
-          name: 'Plaza Olmos',
-          category: 'Plaza',
-          location: const GeoPoint(lat: -27.6514, lng: -67.0286),
-          isPublic: true,
-          status: 'approved',
-          createdBy: null,
-          createdAt: null,
-        ),
-      ];
-      final trips = <Trip>[
-        Trip(
-          id: 't1',
-          passengerId: 'p1',
-          driverId: 'd1',
-          localityId: 'loc1',
-          status: TripStatus.completed,
-          originAddress: 'Plaza principal',
-          originPoint: const GeoPoint(lat: -27.6515, lng: -67.0285),
+        final landmarks = <Landmark>[
+          Landmark(
+            id: 'lm1',
+            localityId: 'loc1',
+            name: 'Plaza Olmos',
+            category: 'Plaza',
+            location: const GeoPoint(lat: -27.6514, lng: -67.0286),
+            isPublic: true,
+            status: 'approved',
+            createdBy: null,
+            createdAt: null,
+          ),
+        ];
+        final trips = <Trip>[
+          Trip(
+            id: 't1',
+            passengerId: 'p1',
+            driverId: 'd1',
+            localityId: 'loc1',
+            status: TripStatus.completed,
+            originAddress: 'Plaza principal',
+            originPoint: const GeoPoint(lat: -27.6515, lng: -67.0285),
+            destAddress: 'Hospital',
+            destPoint: null,
+            isRoundTrip: false,
+            waitMinutes: null,
+            scheduledFor: null,
+            cancelReason: null,
+            cancelledBy: null,
+            acceptedAt: DateTime(2026, 11, 18, 9, 10),
+            startedAt: DateTime(2026, 11, 18, 9, 15),
+            completedAt: DateTime(2026, 11, 18, 9, 25),
+            createdAt: DateTime(2026, 11, 18, 9, 5),
+          ),
+          Trip(
+            id: 't2',
+            passengerId: 'p2',
+            driverId: null,
+            localityId: 'loc1',
+            status: TripStatus.cancelled,
+            originAddress: 'Cancelado',
+            originPoint: const GeoPoint(lat: -27.6515, lng: -67.0285),
+            destAddress: null,
+            destPoint: null,
+            isRoundTrip: false,
+            waitMinutes: null,
+            scheduledFor: null,
+            cancelReason: 'Usuario canceló',
+            cancelledBy: 'p2',
+            acceptedAt: null,
+            startedAt: null,
+            completedAt: null,
+            createdAt: DateTime(2026, 11, 18, 10, 0),
+          ),
+        ];
+
+        final analytics = DriverHeatAnalytics.fromTrips(
+          trips: trips,
+          landmarks: landmarks,
+        );
+        expect(analytics.totalAnalyzedTrips, 1);
+        expect(analytics.topZones.first.label, 'Plaza Olmos');
+        expect(analytics.peakHours.first.tripCount, 1);
+      },
+    );
+
+    testWidgets(
+      'hides TaxiyaAdBannerWidget when empty or paid and renders active core campaign with deduplicated impression',
+      (WidgetTester tester) async {
+        final trackedEvents = <Map<String, dynamic>>[];
+        final openedUris = <Uri>[];
+
+        final coreService = CorePlatformService(
+          config: CoreAppConfig.pasajeros,
+          hasActiveSessionOverride: true,
+          currentUserIdOverride: 'user-1',
+          rpcExecutor: (String fnName, Map<String, dynamic> params) async {
+            if (fnName == 'get_active_banner') {
+              if (params['p_locality_id'] == 'belen') {
+                return <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'campaign_id': 'camp-belen-1',
+                    'title': 'Despensa Belén',
+                    'image_url': '',
+                    'action_type': 'whatsapp',
+                    'action_value': 'wa.me/5493835400111',
+                    'is_house_ad': false,
+                  },
+                ];
+              }
+              return const <Map<String, dynamic>>[];
+            }
+            trackedEvents.add(<String, dynamic>{'fn': fnName, ...params});
+            return <String, dynamic>{'ok': true};
+          },
+        );
+
+        // 1) Plan gratuito con campaña activa en 'belen': renderiza banner, registra 1 impresión y 1 clic al tocar.
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              coreAppConfigProvider.overrideWithValue(CoreAppConfig.pasajeros),
+              corePlatformServiceProvider.overrideWithValue(coreService),
+              localitiesProvider.overrideWith(
+                (Ref ref) async => const <Locality>[
+                  Locality(
+                    id: '6d4de2a8-9e44-45f0-a1ac-5ac12a2a087d',
+                    name: 'Belén',
+                    province: 'Catamarca',
+                    center: CatamarcaDefaults.belen,
+                    radiusKm: 12,
+                    isActive: true,
+                  ),
+                ],
+              ),
+            ],
+            child: MaterialApp(
+              theme: TaxiyaTheme.light,
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    TaxiyaAdBannerWidget(
+                      localityId: '6d4de2a8-9e44-45f0-a1ac-5ac12a2a087d',
+                      subscriptionTier: SubscriptionTier.free,
+                      role: TaxiyaRole.passenger,
+                      disablePlatformAdsForTest: true,
+                      urlLauncherOverride: (Uri uri) async {
+                        openedUris.add(uri);
+                        return true;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Despensa Belén'), findsOneWidget);
+        expect(find.text('Quitar anuncios'), findsOneWidget);
+        expect(
+          trackedEvents.where((e) => e['p_event_type'] == 'impression').length,
+          1,
+        );
+
+        await tester.tap(find.text('Despensa Belén'));
+        await tester.pumpAndSettle();
+        expect(
+          trackedEvents.where((e) => e['p_event_type'] == 'click').length,
+          1,
+        );
+        expect(openedUris.length, 1);
+        expect(openedUris.first.toString(), 'https://wa.me/5493835400111');
+
+        // 2) Sin campañas activas para otra localidad o con planes pagos: oculta sin dejar espacio.
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              coreAppConfigProvider.overrideWithValue(CoreAppConfig.pasajeros),
+              corePlatformServiceProvider.overrideWithValue(coreService),
+              localitiesProvider.overrideWith(
+                (Ref ref) async => const <Locality>[],
+              ),
+            ],
+            child: MaterialApp(
+              theme: TaxiyaTheme.light,
+              home: const Scaffold(
+                body: Column(
+                  children: [
+                    TaxiyaAdBannerWidget(
+                      localityId: '',
+                      subscriptionTier: SubscriptionTier.free,
+                      role: TaxiyaRole.passenger,
+                      disablePlatformAdsForTest: true,
+                    ),
+                    TaxiyaAdBannerWidget(
+                      localityId: 'belen',
+                      subscriptionTier: SubscriptionTier.noAds,
+                      role: TaxiyaRole.passenger,
+                      disablePlatformAdsForTest: true,
+                    ),
+                    TaxiyaAdBannerWidget(
+                      localityId: 'belen',
+                      subscriptionTier: SubscriptionTier.premium,
+                      role: TaxiyaRole.driver,
+                      disablePlatformAdsForTest: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Quitar anuncios'), findsNothing);
+        expect(find.text('Despensa Belén'), findsNothing);
+      },
+    );
+
+    test(
+      'Phase 6A: acceptTripAtomically calls claim_trip RPC and preserves last_known_gps in Hive',
+      () async {
+        final tempDir = Directory.systemTemp.createTempSync('taxiya_phase6a_');
+        Hive.init(tempDir.path);
+        await Hive.openBox<dynamic>(TaxiyaEnv.hiveCoreBox);
+        await Hive.openBox<dynamic>(TaxiyaEnv.hiveSettingsBox);
+
+        final client = SupabaseClient(
+          'https://offline.invalid.local',
+          'public-anon-key',
+          authOptions: const AuthClientOptions(autoRefreshToken: false),
+        );
+
+        try {
+          const cache = HiveCacheService();
+          await cache.saveLastKnownGps(
+            const GeoPoint(lat: -27.65123, lng: -67.02891),
+          );
+          expect(cache.loadLastKnownGps()?.lat, closeTo(-27.65123, 0.00001));
+
+          final rpcCalls = <Map<String, dynamic>>[];
+          final repoEmpty = TaxiyaRepository(
+            client: client,
+            cache: cache,
+            rpcCaller: (String fnName, Map<String, dynamic> params) async {
+              rpcCalls.add(<String, dynamic>{'fn': fnName, ...params});
+              return const <dynamic>[];
+            },
+          );
+          final missed = await repoEmpty.acceptTripAtomically(
+            tripId: 'trip-raced',
+            driverId: 'driver-2',
+          );
+          expect(missed, isNull);
+          expect(rpcCalls.single['fn'], 'claim_trip');
+          expect(rpcCalls.single['p_trip_id'], 'trip-raced');
+          expect(rpcCalls.single['p_driver_id'], 'driver-2');
+
+          final repoClaimed = TaxiyaRepository(
+            client: client,
+            cache: cache,
+            rpcCaller: (String fnName, Map<String, dynamic> params) async {
+              return <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'trip-won',
+                  'passenger_id': 'pas-1',
+                  'driver_id': 'driver-2',
+                  'locality_id': 'belen',
+                  'status': 'accepted',
+                  'origin_address': 'Plaza Belén',
+                },
+              ];
+            },
+          );
+          final won = await repoClaimed.acceptTripAtomically(
+            tripId: 'trip-won',
+            driverId: 'driver-2',
+          );
+          expect(won, isNotNull);
+          expect(won!.id, 'trip-won');
+          expect(cache.loadActiveTrip()?.id, 'trip-won');
+        } finally {
+          await client.dispose();
+          await Hive.close();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'Phase 6A: showTaxiyaEmergencySheet triggers 911 & SMS prefilled with Hive GPS when offline',
+      (WidgetTester tester) async {
+        final cache = _InMemoryEmergencyTestCache(
+          lastKnownGps: const GeoPoint(lat: -27.65123, lng: -67.02891),
+        );
+        final repo = _OfflineFailingEmergencyRepo(cache: cache);
+
+        const activeTrip = Trip(
+          id: 'trip-emg',
+          passengerId: 'pas-1',
+          driverId: 'driver-2',
+          localityId: 'belen',
+          status: TripStatus.inProgress,
+          originAddress: 'Terminal Belén',
+          originPoint: GeoPoint(lat: -27.65100, lng: -67.02800),
           destAddress: 'Hospital',
           destPoint: null,
           isRoundTrip: false,
@@ -384,94 +828,111 @@ void main() {
           scheduledFor: null,
           cancelReason: null,
           cancelledBy: null,
-          acceptedAt: DateTime(2026, 11, 18, 9, 10),
-          startedAt: DateTime(2026, 11, 18, 9, 15),
-          completedAt: DateTime(2026, 11, 18, 9, 25),
-          createdAt: DateTime(2026, 11, 18, 9, 5),
-        ),
-        Trip(
-          id: 't2',
-          passengerId: 'p2',
-          driverId: null,
-          localityId: 'loc1',
-          status: TripStatus.cancelled,
-          originAddress: 'Cancelado',
-          originPoint: const GeoPoint(lat: -27.6515, lng: -67.0285),
-          destAddress: null,
-          destPoint: null,
-          isRoundTrip: false,
-          waitMinutes: null,
-          scheduledFor: null,
-          cancelReason: 'Usuario canceló',
-          cancelledBy: 'p2',
           acceptedAt: null,
           startedAt: null,
           completedAt: null,
-          createdAt: DateTime(2026, 11, 18, 10, 0),
-        ),
-      ];
+          createdAt: null,
+        );
 
-      final analytics = DriverHeatAnalytics.fromTrips(
-        trips: trips,
-        landmarks: landmarks,
-      );
-      expect(analytics.totalAnalyzedTrips, 1);
-      expect(analytics.topZones.first.label, 'Plaza Olmos');
-      expect(analytics.peakHours.first.tripCount, 1);
-    });
-
-    testWidgets('hides TaxiyaAdBannerWidget on paid plans and renders on free plan', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
+        final launchedUris = <Uri>[];
+        await tester.pumpWidget(
+          MaterialApp(
             theme: TaxiyaTheme.light,
-            home: const Scaffold(
-              body: Column(
-                children: [
-                  TaxiyaAdBannerWidget(
-                    localityId: '',
-                    subscriptionTier: SubscriptionTier.free,
-                    role: TaxiyaRole.passenger,
-                    disablePlatformAdsForTest: true,
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext context) => Center(
+                  child: FilledButton(
+                    onPressed: () {
+                      showTaxiyaEmergencySheet(
+                        context: context,
+                        repository: repo,
+                        cache: cache,
+                        trip: activeTrip,
+                        role: TaxiyaRole.passenger,
+                        userName: 'Laura Díaz',
+                        counterpartName: 'Carlos Gómez',
+                        plateNumber: 'AE123CD',
+                        urlLauncherOverride: (Uri uri) async {
+                          launchedUris.add(uri);
+                          return true;
+                        },
+                      );
+                    },
+                    child: const Text('Abrir Pánico'),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('Quitar anuncios'), findsOneWidget);
+        );
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            theme: TaxiyaTheme.light,
-            home: const Scaffold(
-              body: Column(
-                children: [
-                  TaxiyaAdBannerWidget(
-                    localityId: '',
-                    subscriptionTier: SubscriptionTier.noAds,
-                    role: TaxiyaRole.passenger,
-                    disablePlatformAdsForTest: true,
-                  ),
-                  TaxiyaAdBannerWidget(
-                    localityId: '',
-                    subscriptionTier: SubscriptionTier.premium,
-                    role: TaxiyaRole.driver,
-                    disablePlatformAdsForTest: true,
-                  ),
-                ],
-              ),
-            ),
+        await tester.tap(find.text('Abrir Pánico'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Asistencia de emergencia'), findsOneWidget);
+        expect(find.textContaining('-27.65123, -67.02891'), findsOneWidget);
+
+        await tester.tap(find.text('Enviar alerta al centro TaxiYa'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(
+            'Sin conexión o tiempo agotado para avisar por internet. Usá Llamar al 911 o Enviar SMS con ubicación ahora.',
           ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('Quitar anuncios'), findsNothing);
-    });
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Llamar al 911'));
+        await tester.pump();
+        await tester.tap(find.text('Enviar SMS'));
+        await tester.pump();
+
+        expect(
+          launchedUris.any((Uri u) => u.scheme == 'tel' && u.path == '911'),
+          isTrue,
+        );
+        final smsUri = launchedUris.firstWhere((Uri u) => u.scheme == 'sms');
+        expect(smsUri.queryParameters['body'], contains('Laura Díaz'));
+        expect(smsUri.queryParameters['body'], contains('Carlos Gómez'));
+        expect(smsUri.queryParameters['body'], contains('AE123CD'));
+        expect(smsUri.queryParameters['body'], contains('-27.65123'));
+      },
+    );
   });
+}
+
+class _FakeSupabaseClient extends Fake implements SupabaseClient {}
+
+class _OfflineFailingEmergencyRepo extends TaxiyaRepository {
+  _OfflineFailingEmergencyRepo({required super.cache})
+    : super(client: _FakeSupabaseClient());
+
+  @override
+  Future<SupportTicket> createSupportTicket({
+    required String userId,
+    String? tripId,
+    String? localityId,
+    required String category,
+    required String description,
+    bool isEmergency = false,
+  }) async {
+    throw StateError('Sin conexión');
+  }
+}
+
+class _InMemoryEmergencyTestCache extends HiveCacheService {
+  _InMemoryEmergencyTestCache({this.lastKnownGps});
+
+  GeoPoint? lastKnownGps;
+
+  @override
+  GeoPoint? loadLastKnownGps() => lastKnownGps;
+
+  @override
+  Future<void> saveLastKnownGps(GeoPoint point) async {
+    lastKnownGps = point;
+  }
+
+  @override
+  GeoPoint? loadPendingGps() => lastKnownGps;
 }

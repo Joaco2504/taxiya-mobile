@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import '../features/battery/driver_background_diagnostic_screen.dart';
 import '../features/stats/driver_performance_screen.dart';
 import '../features/support/driver_help_screen.dart';
 import '../features/trips/driver_trip_widgets.dart';
@@ -31,7 +32,8 @@ class DriverHomeScreen extends ConsumerStatefulWidget {
   ConsumerState<DriverHomeScreen> createState() => _DriverHomeScreenState();
 }
 
-class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
+class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
+    with WidgetsBindingObserver {
   MapboxMap? _mapboxMap;
   CircleAnnotationManager? _selfMarkerManager;
   CircleAnnotation? _selfMarker;
@@ -47,11 +49,14 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
   late GeoPoint _initialCameraCenter;
   GeoPoint? _latestGps;
   DateTime? _lastSyncAt;
+  DriverBackgroundHealth? _backgroundHealth;
 
-  // Fase 4: Motor de viajes, alertas, cola offline y anti-ghosting
+  // Fase 4 & 6A: Motor de viajes, alertas, cola offline y anti-ghosting protegido
   final TaxiyaSoundService _sound = TaxiyaSoundService();
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
+  final DriverGhostWatchdogEvaluator _ghostWatchdog =
+      DriverGhostWatchdogEvaluator();
   final Set<String> _dismissedOrderIds = <String>{};
   String? _ringingOrderId;
   bool _acceptingOrder = false;
@@ -60,25 +65,23 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
   Profile? _passengerProfile;
   String? _loadedPassengerId;
 
-  String? _trackedGhostTripId;
-  DateTime? _lastApproachProgressAt;
-  double? _bestDistToOriginMeters;
-  String? _warned3MinTripId;
+  bool _ghostPausedOffline = false;
   bool _releasingGhostTrip = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(
-      ref.read(subscriptionServiceProvider).ensureInitialized(
-        userId: widget.profile.id,
-      ),
+      ref
+          .read(subscriptionServiceProvider)
+          .ensureInitialized(userId: widget.profile.id),
     );
     _latestGps = widget.details.currentLocation;
     _lastSyncAt = widget.details.lastLocationAt;
-    _initialCameraCenter =
-        widget.details.currentLocation ?? _localityCenter();
+    _initialCameraCenter = widget.details.currentLocation ?? _localityCenter();
     unawaited(_initAlertNotificationChannel());
+    unawaited(_refreshBackgroundHealth());
     if (widget.details.isOnline) {
       _startGpsLoop();
       unawaited(ref.read(hiveCacheProvider).recordOnlineSessionStart());
@@ -89,6 +92,24 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
       _checkGhostCancelWatchdog();
       setState(() {});
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshBackgroundHealth());
+      if (widget.details.isOnline) {
+        unawaited(
+          ref.read(taxiyaRepositoryProvider).flushPendingTripMutations(),
+        );
+      }
+    }
+  }
+
+  Future<void> _refreshBackgroundHealth() async {
+    final health = await DriverDeviceSettingsBridge.inspectHealth();
+    if (!mounted) return;
+    setState(() => _backgroundHealth = health);
   }
 
   @override
@@ -118,6 +139,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _foregroundGpsTimer?.cancel();
     _clockRefreshTimer?.cancel();
     unawaited(_sound.dispose());
@@ -130,7 +152,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
 
   void _startGpsLoop() {
     _foregroundGpsTimer?.cancel();
-    unawaited(DriverLocationController.startBackgroundService(widget.profile.id));
+    unawaited(
+      DriverLocationController.startBackgroundService(widget.profile.id),
+    );
     _foregroundGpsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       unawaited(_sendSingleGpsTick());
     });
@@ -154,10 +178,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     }
 
     try {
-      await repo.pushDriverLocation(
-        userId: widget.profile.id,
-        point: point,
-      );
+      await repo.pushDriverLocation(userId: widget.profile.id, point: point);
       await repo.flushPendingTripMutations();
       if (mounted) {
         setState(() {
@@ -197,6 +218,16 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
             );
           }
           return;
+        }
+
+        final hasBg =
+            await DriverDeviceSettingsBridge.hasBackgroundLocationPermission();
+        if (!hasBg && mounted) {
+          final accepted = await showBackgroundLocationDisclosureScreen(context);
+          if (accepted && mounted) {
+            await DriverDeviceSettingsBridge.requestBackgroundLocationPermission();
+          }
+          unawaited(_refreshBackgroundHealth());
         }
 
         final point =
@@ -270,10 +301,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     final manager = _selfMarkerManager;
     if (manager == null) return;
     final coords = Point(coordinates: Position(point.lng, point.lat));
-    final markerColor = (widget.details.isOnline
-            ? TaxiyaColors.lightSuccess
-            : TaxiyaColors.lightPrimary)
-        .toARGB32();
+    final markerColor =
+        (widget.details.isOnline
+                ? TaxiyaColors.lightSuccess
+                : TaxiyaColors.lightPrimary)
+            .toARGB32();
     final existing = _selfMarker;
     if (existing == null) {
       _selfMarker = await manager.create(
@@ -514,10 +546,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     if (trip == null ||
         (trip.status != TripStatus.accepted &&
             trip.status != TripStatus.arriving)) {
-      _trackedGhostTripId = null;
-      _lastApproachProgressAt = null;
-      _bestDistToOriginMeters = null;
-      _warned3MinTripId = null;
+      _ghostWatchdog.reset();
+      _ghostPausedOffline = false;
       return;
     }
 
@@ -525,37 +555,16 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     final driverGps = _latestGps ?? widget.details.currentLocation;
     if (origin == null || driverGps == null) return;
 
-    final dist = haversineDistanceMeters(
-      driverGps.lat,
-      driverGps.lng,
-      origin.lat,
-      origin.lng,
+    final decision = _ghostWatchdog.evaluate(
+      tripId: trip.id,
+      origin: origin,
+      driverLocation: driverGps,
+      lastLocationAt: _lastSyncAt ?? widget.details.lastLocationAt,
+      gpsSyncError: _gpsSyncError,
     );
+    _ghostPausedOffline = decision.pausedByOfflineSignal;
 
-    if (_trackedGhostTripId != trip.id) {
-      _trackedGhostTripId = trip.id;
-      _lastApproachProgressAt = DateTime.now();
-      _bestDistToOriginMeters = dist;
-      _warned3MinTripId = null;
-      return;
-    }
-
-    final best = _bestDistToOriginMeters ?? dist;
-    if (dist < best - 30.0 || dist <= 120.0) {
-      _bestDistToOriginMeters = dist < best ? dist : best;
-      _lastApproachProgressAt = DateTime.now();
-      _warned3MinTripId = null;
-      return;
-    }
-
-    final baseline = _lastApproachProgressAt;
-    if (baseline == null) return;
-    final stagnantSeconds = DateTime.now().difference(baseline).inSeconds;
-
-    if (stagnantSeconds >= 180 &&
-        stagnantSeconds < 240 &&
-        _warned3MinTripId != trip.id) {
-      _warned3MinTripId = trip.id;
+    if (decision.shouldWarn3Min) {
       unawaited(_sound.playWarning());
       unawaited(
         _showLocalAlert(
@@ -575,7 +584,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
           ),
         );
       }
-    } else if (stagnantSeconds >= 240) {
+    } else if (decision.shouldAutoRelease) {
       _releasingGhostTrip = true;
       unawaited(_releaseGhostTrip(trip));
     }
@@ -583,15 +592,18 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
 
   Future<void> _releaseGhostTrip(Trip trip) async {
     try {
-      await ref.read(taxiyaRepositoryProvider).releaseTripToSearching(
-        tripId: trip.id,
-        driverId: widget.profile.id,
-        reason: 'auto_released_4min_no_approach',
-      );
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .releaseTripToSearching(
+            tripId: trip.id,
+            driverId: widget.profile.id,
+            reason: 'auto_released_4min_no_approach',
+          );
+      _ghostWatchdog.reset();
       if (mounted) {
         setState(() {
           _optimisticTrip = null;
-          _trackedGhostTripId = null;
+          _ghostPausedOffline = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -620,17 +632,18 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
       if (!mounted) return;
       if (taken == null) {
         setState(() => _dismissedOrderIds.add(trip.id));
+        ref.invalidate(searchingTripsProvider);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Otro taxi aceptó este pedido recién.'),
+            content: Text('Este viaje ya fue tomado por otro móvil'),
           ),
         );
         return;
       }
+      _ghostWatchdog.reset();
       setState(() {
         _optimisticTrip = taken;
-        _trackedGhostTripId = taken.id;
-        _lastApproachProgressAt = DateTime.now();
+        _ghostPausedOffline = false;
       });
       unawaited(_loadPassengerForTrip(taken.passengerId));
     } catch (_) {
@@ -659,18 +672,41 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     setState(() => _updatingTrip = true);
     final repo = ref.read(taxiyaRepositoryProvider);
     try {
+      final nowUtc = DateTime.now().toUtc();
       final synced = await repo.updateTripStatus(
         tripId: trip.id,
         nextStatus: nextStatus,
+        actor: 'driver',
         cancelReason: cancelReason,
         cancelledBy: cancelledBy,
+        knownEventLog: trip.eventLog,
         queueOffline: offlineFallback,
       );
       if (!mounted) return;
+      final appendedEvent = TripEventEntry(
+        status: nextStatus.dbValue,
+        actor: 'driver',
+        timestamp: nowUtc,
+        offline: !synced,
+        note: cancelReason,
+      );
       setState(() {
         _optimisticTrip = nextStatus.isTerminal
             ? null
-            : trip.copyWith(status: nextStatus);
+            : trip.copyWith(
+                status: nextStatus,
+                updatedAt: nowUtc,
+                arrivedAt: nextStatus == TripStatus.inDoor
+                    ? nowUtc
+                    : trip.arrivedAt,
+                startedAt: nextStatus == TripStatus.inProgress
+                    ? nowUtc
+                    : trip.startedAt,
+                eventLog: TripEventEntry.mergeChronologicalLogs(
+                  trip.eventLog,
+                  <TripEventEntry>[appendedEvent],
+                ),
+              );
       });
       if (!synced) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -704,8 +740,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
       final repo = ref.read(taxiyaRepositoryProvider);
       final trips = await repo.fetchDriverTripsHistory(widget.profile.id);
       final ratings = await repo.fetchDriverRatings(widget.profile.id);
-      final badgeConfigs =
-          await repo.fetchBadgeConfigs(widget.profile.localityId);
+      final badgeConfigs = await repo.fetchBadgeConfigs(
+        widget.profile.localityId,
+      );
       final weekStart = DriverStatsCalculator.startOfPeriod(
         DateTime.now(),
         StatsPeriod.week,
@@ -811,69 +848,21 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
   }
 
   Future<void> _handleDriverPanic(Trip trip) async {
-    final ok = await showDialog<bool>(
+    final driverName = widget.profile.fullName?.trim().isNotEmpty == true
+        ? widget.profile.fullName!
+        : widget.profile.id;
+    await showTaxiyaEmergencySheet(
       context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('Activar botón de pánico'),
-        content: const Text(
-          'Enviaremos una alerta prioritaria al centro operativo con tu ubicación actual y este viaje.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: ctx.taxiyaColors.error,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Enviar alerta ahora'),
-          ),
-        ],
-      ),
+      repository: ref.read(taxiyaRepositoryProvider),
+      cache: ref.read(hiveCacheProvider),
+      trip: trip,
+      role: TaxiyaRole.driver,
+      userName: driverName,
+      counterpartName: _passengerProfile?.fullName ?? 'Pasajero asignado',
+      plateNumber: widget.details.plateNumber,
+      fallbackPoint: _latestGps ?? widget.details.currentLocation ?? _localityCenter(),
+      resolveLiveGps: DriverLocationController.getCurrentGeoPoint,
     );
-    if (ok != true || !mounted) return;
-
-    final point =
-        await DriverLocationController.getCurrentGeoPoint() ??
-        _latestGps ??
-        _localityCenter();
-    final gpsLabel =
-        '${point.lat.toStringAsFixed(5)}, ${point.lng.toStringAsFixed(5)} · https://maps.google.com/?q=${point.lat},${point.lng}';
-
-    try {
-      await ref.read(taxiyaRepositoryProvider).createSupportTicket(
-        userId: widget.profile.id,
-        tripId: trip.id,
-        localityId: trip.localityId ?? widget.profile.localityId,
-        category: 'Emergencia del chofer',
-        description:
-            'EMERGENCIA EN VIAJE — Chofer: ${widget.profile.fullName ?? widget.profile.id} (Patente ${widget.details.plateNumber ?? 'N/D'}). GPS: $gpsLabel',
-        isEmergency: true,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            duration: Duration(seconds: 6),
-            content: Text(
-              'Alerta de emergencia enviada al centro operativo TaxiYa.',
-            ),
-          ),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No pudimos enviar la alerta sin señal. Llamá al 911 si corrés peligro.',
-            ),
-          ),
-        );
-      }
-    }
   }
 
   @override
@@ -888,8 +877,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
     final searchingTrips =
         ref.watch(searchingTripsProvider).value ?? const <Trip>[];
     final streamActiveTrip = ref.watch(activeDriverTripProvider).value;
-    final badges = ref.watch(driverBadgesProvider).value ?? const <DriverBadge>[];
-    final activeTrip = _optimisticTrip != null && !_optimisticTrip!.status.isTerminal
+    final badges =
+        ref.watch(driverBadgesProvider).value ?? const <DriverBadge>[];
+    final activeTrip =
+        _optimisticTrip != null && !_optimisticTrip!.status.isTerminal
         ? (_optimisticTrip!)
         : streamActiveTrip;
     if (streamActiveTrip != null && _optimisticTrip != null) {
@@ -908,8 +899,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
         : null;
     unawaited(_syncIncomingOrderAlert(incomingOrder));
 
-    final pendingMutationsCount =
-        ref.watch(hiveCacheProvider).loadPendingTripMutations().length;
+    final pendingMutationsCount = ref
+        .watch(hiveCacheProvider)
+        .loadPendingTripMutations()
+        .length;
 
     final expiry = widget.details.permitExpiryDate;
     final daysToExpire = expiry?.difference(DateTime.now()).inDays;
@@ -994,6 +987,24 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.battery_saver_rounded),
+                title: const Text('Evitar cierre en segundo plano'),
+                subtitle: Text(
+                  _backgroundHealth?.isFullyHealthy == false
+                      ? 'Revisar batería y permisos en segundo plano'
+                      : 'Estado de batería y GPS',
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          const DriverBackgroundDiagnosticScreen(),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.help_outline_rounded),
                 title: const Text('Ayuda y guía de uso'),
                 onTap: () {
@@ -1025,11 +1036,28 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: TaxiyaAdBannerWidget(
-                    localityId:
-                        locality?.id ?? widget.profile.localityId ?? '',
+                    localityId: locality?.id ?? widget.profile.localityId ?? '',
                     subscriptionTier: widget.profile.subscriptionTier,
                     role: TaxiyaRole.driver,
                     compact: true,
+                    onOpenSettings: () {
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DriverSettingsScreen(
+                            onEditDossier: widget.onEditDossier,
+                          ),
+                        ),
+                      );
+                    },
+                    onOpenHelp: () {
+                      Navigator.of(context).pop();
+                      openDriverHelpScreen(
+                        context: context,
+                        profile: widget.profile,
+                        localityName: locality?.name ?? 'Catamarca',
+                      );
+                    },
                   ),
                 ),
             ],
@@ -1060,10 +1088,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                   ),
                   Text(
                     locality?.name ?? 'Catamarca',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.textSecondary,
-                    ),
+                    style: TextStyle(fontSize: 12, color: colors.textSecondary),
                   ),
                 ],
               ),
@@ -1103,9 +1128,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => DriverSettingsScreen(
-                    onEditDossier: widget.onEditDossier,
-                  ),
+                  builder: (_) =>
+                      DriverSettingsScreen(onEditDossier: widget.onEditDossier),
                 ),
               );
             },
@@ -1159,8 +1183,31 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                   _StatusPillBanner(
                     icon: Icons.signal_wifi_bad_rounded,
                     color: colors.warning,
-                    text:
-                        'Sin señal 4G. Guardamos tu ubicación y reintentamos al volver.',
+                    text: _ghostPausedOffline
+                        ? 'Sin señal 4G. Pausamos la liberación automática y subimos tu avance al volver la señal.'
+                        : 'Sin señal 4G. Guardamos tu ubicación y reintentamos al volver.',
+                  ),
+                ],
+                if (isOnline &&
+                    _backgroundHealth != null &&
+                    !_backgroundHealth!.isFullyHealthy) ...[
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              const DriverBackgroundDiagnosticScreen(),
+                        ),
+                      );
+                    },
+                    child: _StatusPillBanner(
+                      icon: Icons.battery_alert_rounded,
+                      color: colors.warning,
+                      text: !_backgroundHealth!.ignoringBatteryOptimizations
+                          ? 'El ahorro de batería puede cerrar TaxiYa. Tocá acá para ajustarlo.'
+                          : 'Activá ubicación "Todo el tiempo" para recibir pedidos con la pantalla apagada.',
+                    ),
                   ),
                 ],
               ],
@@ -1195,7 +1242,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                       DriverActiveTripPanel(
                         trip: activeTrip,
                         passengerProfile: _passengerProfile,
-                        driverLocation: _latestGps ?? widget.details.currentLocation,
+                        driverLocation:
+                            _latestGps ?? widget.details.currentLocation,
                         pendingSyncCount: pendingMutationsCount,
                         busy: _updatingTrip,
                         onAdvanceStatus: (TripStatus nextStatus) =>
@@ -1290,10 +1338,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                                       vertical: 6,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: (isOnline
-                                              ? colors.success
-                                              : colors.textSecondary)
-                                          .withValues(alpha: 0.14),
+                                      color:
+                                          (isOnline
+                                                  ? colors.success
+                                                  : colors.textSecondary)
+                                              .withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text(
@@ -1344,8 +1393,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                                         ? Colors.white
                                         : scheme.onPrimary,
                                   ),
-                                  onPressed:
-                                      _togglingStatus ? null : _toggleOnline,
+                                  onPressed: _togglingStatus
+                                      ? null
+                                      : _toggleOnline,
                                   icon: _togglingStatus
                                       ? const SizedBox(
                                           width: 20,
@@ -1382,6 +1432,22 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen> {
                               locality?.id ?? widget.profile.localityId ?? '',
                           subscriptionTier: widget.profile.subscriptionTier,
                           role: TaxiyaRole.driver,
+                          onOpenSettings: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => DriverSettingsScreen(
+                                  onEditDossier: widget.onEditDossier,
+                                ),
+                              ),
+                            );
+                          },
+                          onOpenHelp: () {
+                            openDriverHelpScreen(
+                              context: context,
+                              profile: widget.profile,
+                              localityName: locality?.name ?? 'Catamarca',
+                            );
+                          },
                         ),
                       ],
                     ],

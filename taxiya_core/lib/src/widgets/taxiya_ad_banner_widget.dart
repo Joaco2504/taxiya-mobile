@@ -4,13 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../config/taxiya_env.dart';
+import '../core_platform/core_platform_helpers.dart';
+import '../core_platform/core_platform_models.dart';
+import '../core_platform/core_platform_providers.dart';
 import '../models/taxiya_models.dart';
 import '../providers/core_providers.dart';
 import '../screens/taxiya_plans_screen.dart';
 import '../theme/taxiya_theme.dart';
-import '../utils/taxiya_external_launcher.dart';
 
 /// Inicializador seguro de Google Mobile Ads para Android e iOS.
 abstract final class TaxiyaAdRuntime {
@@ -40,26 +43,39 @@ abstract final class TaxiyaAdRuntime {
   }
 }
 
-/// Banner discreto para usuarios en Plan Gratuito.
-/// - Muestra campañas locales pagas y vigentes de `taxiya.ad_banners` rotando cada 15 segundos.
-/// - Al tocarlo, suma clic en Supabase y abre WhatsApp o web del comercio local.
-/// - Si no hay comercios locales activos en esa ciudad, cae automáticamente a Google AdMob.
-/// - Se oculta por completo si el usuario posee Sin Publicidad o Premium.
+/// Banner unificado conectado a `core.get_active_banner` y `core.track_ad_event`.
+/// - Se oculta por completo (`SizedBox.shrink`) para usuarios con `no_ads` o `premium`.
+/// - Resuelve la localidad a slug válido (nunca envía UUIDs a `core`).
+/// - Registra `'impression'` una única vez por campaña renderizada y `'click'`
+///   antes de ejecutar la acción (`whatsapp`, `url`, `deep_link`, `none`).
+/// - Si no hay campaña activa en `core`, intenta el respaldo existente de AdMob
+///   únicamente para usuarios gratuitos; si tampoco hay anuncio, se oculta sin
+///   dejar espacios vacíos.
 class TaxiyaAdBannerWidget extends ConsumerStatefulWidget {
   const TaxiyaAdBannerWidget({
     super.key,
     this.localityId,
     this.subscriptionTier,
     this.role,
+    this.placement = CoreAdPlacement.homeBanner,
     this.compact = false,
     this.disablePlatformAdsForTest = false,
+    this.onOpenSettings,
+    this.onOpenHelp,
+    this.urlLauncherOverride,
   });
 
   final String? localityId;
   final SubscriptionTier? subscriptionTier;
   final TaxiyaRole? role;
+  final String placement;
   final bool compact;
   final bool disablePlatformAdsForTest;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenHelp;
+
+  @visibleForTesting
+  final Future<bool> Function(Uri uri)? urlLauncherOverride;
 
   @override
   ConsumerState<TaxiyaAdBannerWidget> createState() =>
@@ -67,25 +83,13 @@ class TaxiyaAdBannerWidget extends ConsumerStatefulWidget {
 }
 
 class _TaxiyaAdBannerWidgetState extends ConsumerState<TaxiyaAdBannerWidget> {
-  Timer? _rotationTimer;
-  int _activeIndex = 0;
-
   BannerAd? _adMobBanner;
   bool _adMobLoaded = false;
   bool _adMobAttempted = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _rotationTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (!mounted) return;
-      setState(() => _activeIndex++);
-    });
-  }
+  String? _lastScheduledImpressionCampaignId;
 
   @override
   void dispose() {
-    _rotationTimer?.cancel();
     _adMobBanner?.dispose();
     super.dispose();
   }
@@ -130,74 +134,160 @@ class _TaxiyaAdBannerWidgetState extends ConsumerState<TaxiyaAdBannerWidget> {
         );
         await banner.load();
       } catch (_) {
-        // Mantiene tarjeta interna promocional sin romper el layout.
+        // Sin AdMob disponible, el contenedor queda colapsado sin espacio vacío.
       }
     }());
   }
 
   void _openPlans(BuildContext context, TaxiyaRole role) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => TaxiyaPlansScreen(role: role),
-      ),
+      MaterialPageRoute<void>(builder: (_) => TaxiyaPlansScreen(role: role)),
     );
   }
 
-  Future<void> _onTapLocalBanner(AdBanner banner) async {
-    await ref
-        .read(taxiyaRepositoryProvider)
-        .incrementAdBannerClick(
-          bannerId: banner.id,
-          nextClicksCount: banner.clicksCount + 1,
-        );
-    await TaxiyaExternalLauncher.openAdBannerTarget(
-      actionType: banner.actionType,
-      actionTarget: banner.actionTarget,
-      businessName: banner.businessName,
+  void _scheduleImpressionTracking(String campaignId) {
+    if (_lastScheduledImpressionCampaignId == campaignId) return;
+    _lastScheduledImpressionCampaignId = campaignId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref.read(corePlatformServiceProvider).trackAdImpression(campaignId),
+      );
+    });
+  }
+
+  Future<void> _launchExternalUri(Uri uri) async {
+    try {
+      if (widget.urlLauncherOverride != null) {
+        await widget.urlLauncherOverride!(uri);
+        return;
+      }
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // No interrumpe el uso de la app si no hay navegador o WhatsApp instalado.
+    }
+  }
+
+  Future<void> _onTapCoreBanner(
+    BuildContext context,
+    CoreBannerAd banner,
+    TaxiyaRole role,
+  ) async {
+    final type = CoreAdActionResolver.normalizeActionType(banner.actionType);
+    if (type == CoreAdActionResolver.typeNone) return;
+
+    // Registra el clic en `core.track_ad_event` antes de disparar la acción.
+    await ref.read(corePlatformServiceProvider).trackAdClick(banner.campaignId);
+
+    if (type == CoreAdActionResolver.typeDeepLink) {
+      final target = CoreAdActionResolver.resolveDeepLink(banner.actionValue);
+      if (target != null) {
+        if (!context.mounted) return;
+        switch (target) {
+          case CoreDeepLinkTarget.plans:
+            _openPlans(context, role);
+            return;
+          case CoreDeepLinkTarget.settings:
+            widget.onOpenSettings?.call();
+            return;
+          case CoreDeepLinkTarget.help:
+            widget.onOpenHelp?.call();
+            return;
+        }
+      }
+      final fallbackUri = CoreAdActionResolver.parseSafeWebUri(
+        banner.actionValue,
+      );
+      if (fallbackUri != null) {
+        await _launchExternalUri(fallbackUri);
+      }
+      return;
+    }
+
+    final externalUri = CoreAdActionResolver.resolveExternalUri(
+      actionType: type,
+      actionValue: banner.actionValue,
+      campaignTitle: banner.displayTitle,
     );
+    if (externalUri != null) {
+      await _launchExternalUri(externalUri);
+    }
+  }
+
+  List<Locality> _safeReadLocalities() {
+    final loaded = ref.watch(localitiesProvider).value;
+    if (loaded != null && loaded.isNotEmpty) return loaded;
+    try {
+      return ref.read(hiveCacheProvider).loadLocalities();
+    } catch (_) {
+      return const <Locality>[];
+    }
+  }
+
+  Profile? _safeReadProfile() {
+    if (widget.subscriptionTier != null &&
+        widget.localityId != null &&
+        widget.role != null) {
+      return null;
+    }
+    final live = ref.watch(currentProfileProvider).value;
+    if (live != null) return live;
+    try {
+      return ref.read(hiveCacheProvider).loadProfile();
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final Profile? profile = widget.subscriptionTier == null ||
-            widget.localityId == null ||
-            widget.role == null
-        ? (ref.watch(currentProfileProvider).value ??
-            ref.read(hiveCacheProvider).loadProfile())
-        : null;
-
+    final profile = _safeReadProfile();
     final effectiveTier =
         widget.subscriptionTier ??
         profile?.subscriptionTier ??
         SubscriptionTier.free;
 
-    // Sin Publicidad ($2) y Premium ($3) ocultan todos los anuncios por completo.
+    // Sin Publicidad y Premium ocultan todos los anuncios sin dejar espacio vacío.
     if (effectiveTier.hidesAds) {
       return const SizedBox.shrink();
     }
 
-    final effectiveLocalityId =
-        widget.localityId ?? profile?.localityId ?? '';
     final effectiveRole =
-        widget.role ?? profile?.role ?? TaxiyaRole.passenger;
+        widget.role ?? profile?.role ?? ref.watch(coreAppConfigProvider).role;
 
-    final bannersAsync = effectiveLocalityId.isEmpty
-        ? const AsyncValue<List<AdBanner>>.data(<AdBanner>[])
-        : ref.watch(activeAdBannersProvider(effectiveLocalityId));
+    final localities = _safeReadLocalities();
+    final rawLocality = widget.localityId ?? profile?.localityId;
+    final localitySlug = CoreLocalityNormalizer.resolveLocalitySlug(
+      localityIdOrName: rawLocality,
+      localities: localities,
+    );
 
-    final localBanners = bannersAsync.value ?? const <AdBanner>[];
+    final bannerAsync = ref.watch(
+      coreActiveBannerProvider(
+        CoreBannerQuery(
+          localitySlug: localitySlug,
+          placement: widget.placement,
+          userId: profile?.id,
+        ),
+      ),
+    );
 
-    if (localBanners.isNotEmpty) {
-      final banner = localBanners[_activeIndex % localBanners.length];
-      return _LocalSponsorBannerCard(
-        banner: banner,
+    final coreBanner = bannerAsync.value?.banner;
+    if (coreBanner != null) {
+      _scheduleImpressionTracking(coreBanner.campaignId);
+      return _CoreSponsorBannerCard(
+        banner: coreBanner,
         compact: widget.compact,
-        onTapBanner: () => _onTapLocalBanner(banner),
+        onTapBanner: coreBanner.hasAction
+            ? () => unawaited(
+                _onTapCoreBanner(context, coreBanner, effectiveRole),
+              )
+            : null,
         onTapRemoveAds: () => _openPlans(context, effectiveRole),
       );
     }
 
-    if (!bannersAsync.isLoading) {
+    if (!bannerAsync.isLoading) {
       _ensureAdMobFallbackLoaded();
     }
 
@@ -209,24 +299,22 @@ class _TaxiyaAdBannerWidgetState extends ConsumerState<TaxiyaAdBannerWidget> {
       );
     }
 
-    return _UpgradeReminderBanner(
-      compact: widget.compact,
-      onTapRemoveAds: () => _openPlans(context, effectiveRole),
-    );
+    // Sin campañas activas ni AdMob cargado, se oculta sin dejar espacio vacío.
+    return const SizedBox.shrink();
   }
 }
 
-class _LocalSponsorBannerCard extends StatelessWidget {
-  const _LocalSponsorBannerCard({
+class _CoreSponsorBannerCard extends StatelessWidget {
+  const _CoreSponsorBannerCard({
     required this.banner,
     required this.compact,
     required this.onTapBanner,
     required this.onTapRemoveAds,
   });
 
-  final AdBanner banner;
+  final CoreBannerAd banner;
   final bool compact;
-  final VoidCallback onTapBanner;
+  final VoidCallback? onTapBanner;
   final VoidCallback onTapRemoveAds;
 
   @override
@@ -234,6 +322,7 @@ class _LocalSponsorBannerCard extends StatelessWidget {
     final semantic = Theme.of(context).extension<TaxiyaSemanticColors>()!;
     final scheme = Theme.of(context).colorScheme;
     final imgHeight = compact ? 42.0 : 48.0;
+    final actionLabel = banner.actionLabelAr;
 
     return Container(
       decoration: BoxDecoration(
@@ -256,15 +345,15 @@ class _LocalSponsorBannerCard extends StatelessWidget {
                 child: SizedBox(
                   width: imgHeight * 1.45,
                   height: imgHeight,
-                  child: banner.imageUrl.trim().isNotEmpty
+                  child: banner.imageUrl != null
                       ? Image.network(
-                          banner.imageUrl,
+                          banner.imageUrl!,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => _SponsorThumbPlaceholder(
-                            name: banner.businessName,
+                            name: banner.displayTitle,
                           ),
                         )
-                      : _SponsorThumbPlaceholder(name: banner.businessName),
+                      : _SponsorThumbPlaceholder(name: banner.displayTitle),
                 ),
               ),
               const SizedBox(width: 10),
@@ -285,7 +374,7 @@ class _LocalSponsorBannerCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            'Publicidad local',
+                            banner.isHouseAd ? 'TaxiYa' : 'Publicidad local',
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w800,
@@ -293,23 +382,25 @@ class _LocalSponsorBannerCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            banner.isWhatsAppAction ? 'WhatsApp' : 'Sitio web',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: semantic.textSecondary,
+                        if (actionLabel != null) ...[
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              actionLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: semantic.textSecondary,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      banner.businessName,
+                      banner.displayTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -371,10 +462,7 @@ class _AdMobFallbackContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final semantic = Theme.of(context).extension<TaxiyaSemanticColors>()!;
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: compact ? 4 : 6,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 4 : 6),
       decoration: BoxDecoration(
         color: semantic.surfaceCard,
         borderRadius: BorderRadius.circular(14),
@@ -403,57 +491,6 @@ class _AdMobFallbackContainer extends StatelessWidget {
             height: banner.size.height.toDouble(),
             child: AdWidget(ad: banner),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UpgradeReminderBanner extends StatelessWidget {
-  const _UpgradeReminderBanner({
-    required this.compact,
-    required this.onTapRemoveAds,
-  });
-
-  final bool compact;
-  final VoidCallback onTapRemoveAds;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = Theme.of(context).extension<TaxiyaSemanticColors>()!;
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: compact ? 8 : 9,
-      ),
-      decoration: BoxDecoration(
-        color: semantic.surfaceCard,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: semantic.border),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.campaign_outlined,
-            size: 18,
-            color: scheme.secondary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              r'Espacio comercial · Pasate a Sin Publicidad ($ 2 USD/mes)',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: semantic.textSecondary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          _RemoveAdsChip(onPressed: onTapRemoveAds),
         ],
       ),
     );

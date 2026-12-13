@@ -8,10 +8,7 @@ import '../services/passenger_location_service.dart';
 /// Resultado devuelto al tocar una acción dentro del selector de Origen / Destino.
 @immutable
 class PlacePickerResult {
-  const PlacePickerResult({
-    this.selectedPlace,
-    this.requestMapPin = false,
-  });
+  const PlacePickerResult({this.selectedPlace, this.requestMapPin = false});
 
   final SelectedRoutePlace? selectedPlace;
   final bool requestMapPin;
@@ -89,7 +86,9 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
 
         if (!mounted) return;
         if (action == 'pin') {
-          Navigator.of(context).pop(const PlacePickerResult(requestMapPin: true));
+          Navigator.of(
+            context,
+          ).pop(const PlacePickerResult(requestMapPin: true));
           return;
         }
         if (action != 'confirm') return;
@@ -138,9 +137,8 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
                   Navigator.of(ctx).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const TaxiyaPlansScreen(
-                        role: TaxiyaRole.passenger,
-                      ),
+                      builder: (_) =>
+                          const TaxiyaPlansScreen(role: TaxiyaRole.passenger),
                     ),
                   );
                 },
@@ -178,9 +176,7 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
           builder: (BuildContext context, StateSetter setLocalState) {
             return AlertDialog(
               title: Text(
-                isPublic
-                    ? 'Sugerir punto público'
-                    : 'Guardar destino personal',
+                isPublic ? 'Sugerir punto público' : 'Guardar destino personal',
               ),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -211,10 +207,8 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
                     value: category,
                     options: categories
                         .map(
-                          (String c) => TaxiyaSelectorOption<String>(
-                            value: c,
-                            label: c,
-                          ),
+                          (String c) =>
+                              TaxiyaSelectorOption<String>(value: c, label: c),
                         )
                         .toList(),
                     onChanged: (String? v) {
@@ -231,14 +225,16 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
                 FilledButton(
                   onPressed: () async {
                     if (nameCtrl.text.trim().length < 2) return;
-                    await ref.read(taxiyaRepositoryProvider).createLandmark(
-                      localityId: localityId,
-                      name: nameCtrl.text,
-                      category: category,
-                      location: targetPoint,
-                      isPublic: isPublic,
-                      createdBy: widget.profile.id,
-                    );
+                    await ref
+                        .read(taxiyaRepositoryProvider)
+                        .createLandmark(
+                          localityId: localityId,
+                          name: nameCtrl.text,
+                          category: category,
+                          location: targetPoint,
+                          isPublic: isPublic,
+                          createdBy: widget.profile.id,
+                        );
                     if (ctx.mounted) Navigator.of(ctx).pop(true);
                   },
                   child: Text(isPublic ? 'Enviar sugerencia' : 'Guardar'),
@@ -275,14 +271,18 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
         .where((Landmark l) => !l.isPublic && l.location != null)
         .toList();
     final personalPlaces = allPersonal
-        .where((Landmark l) => query.isEmpty || l.name.toLowerCase().contains(query))
+        .where(
+          (Landmark l) => query.isEmpty || l.name.toLowerCase().contains(query),
+        )
         .toList();
     final publicPlaces = all
         .where(
           (Landmark l) =>
               l.isPublic && l.status == 'approved' && l.location != null,
         )
-        .where((Landmark l) => query.isEmpty || l.name.toLowerCase().contains(query))
+        .where(
+          (Landmark l) => query.isEmpty || l.name.toLowerCase().contains(query),
+        )
         .toList();
 
     final colors = context.taxiyaColors;
@@ -337,9 +337,9 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
-                        Navigator.of(context).pop(
-                          const PlacePickerResult(requestMapPin: true),
-                        );
+                        Navigator.of(
+                          context,
+                        ).pop(const PlacePickerResult(requestMapPin: true));
                       },
                       icon: const Icon(Icons.pin_drop_rounded),
                       label: const Text('Pin en mapa'),
@@ -457,7 +457,10 @@ class _PlacePickerSheetState extends ConsumerState<PlacePickerSheet> {
                         TextButton.icon(
                           onPressed: () =>
                               _openCreateLandmarkDialog(isPublic: true),
-                          icon: const Icon(Icons.add_location_alt_rounded, size: 18),
+                          icon: const Icon(
+                            Icons.add_location_alt_rounded,
+                            size: 18,
+                          ),
                           label: const Text('Sugerir punto'),
                         ),
                       ],

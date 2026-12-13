@@ -23,10 +23,29 @@ abstract final class TaxiyaExternalLauncher {
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  static Uri buildWhatsAppUri({
-    String? phoneDigits,
-    required String message,
-  }) {
+  /// Abre el marcador telefónico listo para llamar a emergencias (`tel:911`).
+  static Future<bool> openEmergencyCall([String number = '911']) async {
+    final clean = number.replaceAll(RegExp(r'[^0-9+]'), '');
+    final target = clean.isEmpty ? '911' : clean;
+    final uri = Uri(scheme: 'tel', path: target);
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  /// Construye un URI `sms:?body=...` con la ubicación GPS y datos del viaje para respaldo sin internet.
+  static Uri buildEmergencySmsUri({required String body}) {
+    return Uri(
+      scheme: 'sms',
+      queryParameters: <String, String>{'body': body},
+    );
+  }
+
+  /// Abre la app de SMS predeterminada del dispositivo con el mensaje de emergencia precargado.
+  static Future<bool> openEmergencySms({required String body}) async {
+    final uri = buildEmergencySmsUri(body: body);
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  static Uri buildWhatsAppUri({String? phoneDigits, required String message}) {
     final normalized = phoneDigits != null && phoneDigits.trim().isNotEmpty
         ? sanitizeWhatsAppDigits(phoneDigits)
         : '';
@@ -110,8 +129,8 @@ abstract final class TaxiyaExternalLauncher {
 
     final normalized =
         target.startsWith('http://') || target.startsWith('https://')
-            ? target
-            : 'https://$target';
+        ? target
+        : 'https://$target';
     final uri = Uri.tryParse(normalized);
     if (uri == null) return false;
     return launchUrl(uri, mode: LaunchMode.externalApplication);

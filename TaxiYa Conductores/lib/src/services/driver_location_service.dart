@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
@@ -85,10 +86,7 @@ Future<void> driverServiceOnStart(ServiceInstance service) async {
   }
 
   final cache = const HiveCacheService();
-  final repo = TaxiyaRepository(
-    client: Supabase.instance.client,
-    cache: cache,
-  );
+  final repo = TaxiyaRepository(client: Supabase.instance.client, cache: cache);
 
   String? activeUserId =
       Supabase.instance.client.auth.currentUser?.id ?? cache.loadProfile()?.id;
@@ -114,14 +112,12 @@ Future<void> driverServiceOnStart(ServiceInstance service) async {
     await service.stopSelf();
   });
 
-  positionSub = Geolocator.getPositionStream(
-    locationSettings: _buildTrackingSettings(),
-  ).listen(
-    (Position pos) {
-      latestPoint = GeoPoint(lat: pos.latitude, lng: pos.longitude);
-    },
-    onError: (_) {},
-  );
+  positionSub =
+      Geolocator.getPositionStream(
+        locationSettings: _buildTrackingSettings(),
+      ).listen((Position pos) {
+        latestPoint = GeoPoint(lat: pos.latitude, lng: pos.longitude);
+      }, onError: (_) {});
 
   timer = Timer.periodic(const Duration(seconds: 3), (_) async {
     final userId =
@@ -181,10 +177,7 @@ LocationSettings _buildTrackingSettings() {
 /// Resultado de verificar GPS y permisos antes de conectarse en línea.
 @immutable
 class LocationPermissionResult {
-  const LocationPermissionResult({
-    required this.granted,
-    this.errorMessage,
-  });
+  const LocationPermissionResult({required this.granted, this.errorMessage});
 
   final bool granted;
   final String? errorMessage;
@@ -234,11 +227,19 @@ abstract final class DriverLocationController {
           timeLimit: Duration(seconds: 8),
         ),
       );
-      return GeoPoint(lat: pos.latitude, lng: pos.longitude);
+      final pt = GeoPoint(lat: pos.latitude, lng: pos.longitude);
+      try {
+        await const HiveCacheService().saveLastKnownGps(pt);
+      } catch (_) {}
+      return pt;
     } catch (_) {
       final last = await Geolocator.getLastKnownPosition();
       if (last == null) return null;
-      return GeoPoint(lat: last.latitude, lng: last.longitude);
+      final pt = GeoPoint(lat: last.latitude, lng: last.longitude);
+      try {
+        await const HiveCacheService().saveLastKnownGps(pt);
+      } catch (_) {}
+      return pt;
     }
   }
 
@@ -269,5 +270,112 @@ abstract final class DriverLocationController {
     if (running) {
       service.invoke('stopService');
     }
+  }
+}
+
+/// Estado combinado de ubicación en segundo plano y optimización de batería en Android.
+@immutable
+class DriverBackgroundHealth {
+  const DriverBackgroundHealth({
+    required this.hasBackgroundLocation,
+    required this.ignoringBatteryOptimizations,
+    required this.manufacturer,
+  });
+
+  final bool hasBackgroundLocation;
+  final bool ignoringBatteryOptimizations;
+  final String manufacturer;
+
+  bool get isFullyHealthy =>
+      hasBackgroundLocation && ignoringBatteryOptimizations;
+}
+
+/// Puente nativo Android (`MethodChannel`) para permisos en segundo plano y diagnóstico de batería.
+abstract final class DriverDeviceSettingsBridge {
+  static const MethodChannel _channel = MethodChannel(
+    'ar.com.taxiya.conductores/device_settings',
+  );
+
+  static Future<bool> hasBackgroundLocationPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final ok = await _channel
+          .invokeMethod<bool>('hasBackgroundLocationPermission')
+          .timeout(const Duration(seconds: 2));
+      return ok ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<bool> requestBackgroundLocationPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'requestBackgroundLocationPermission',
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final ok = await _channel
+          .invokeMethod<bool>('isIgnoringBatteryOptimizations')
+          .timeout(const Duration(seconds: 2));
+      return ok ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<bool> openBatteryOptimizationSettings() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'openBatteryOptimizationSettings',
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openAppBatteryInfo() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('openAppBatteryInfo');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String> getDeviceManufacturer() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return '';
+    try {
+      final raw = await _channel
+          .invokeMethod<String>('getDeviceManufacturer')
+          .timeout(const Duration(seconds: 2));
+      return raw?.trim() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static Future<DriverBackgroundHealth> inspectHealth() async {
+    final results = await Future.wait<dynamic>(<Future<dynamic>>[
+      hasBackgroundLocationPermission(),
+      isIgnoringBatteryOptimizations(),
+      getDeviceManufacturer(),
+    ]);
+    return DriverBackgroundHealth(
+      hasBackgroundLocation: results[0] as bool,
+      ignoringBatteryOptimizations: results[1] as bool,
+      manufacturer: results[2] as String,
+    );
   }
 }

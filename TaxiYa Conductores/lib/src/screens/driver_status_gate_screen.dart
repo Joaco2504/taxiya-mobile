@@ -21,33 +21,37 @@ class DriverStatusGateScreen extends ConsumerWidget {
     final colors = context.taxiyaColors;
     final status = profile.accountStatus;
 
-    final (IconData icon, Color accent, String title, String message) =
-        switch (status) {
-          TaxiyaAccountStatus.pending => (
-            Icons.hourglass_top_rounded,
-            Theme.of(context).colorScheme.primary,
-            'Tu legajo está en revisión',
-            'Un administrador está controlando tu carnet, habilitación municipal y vehículo. Apenas te aprueben, esta pantalla se va a abrir sola para que puedas conectarte.',
-          ),
-          TaxiyaAccountStatus.suspended => (
-            Icons.pause_circle_filled_rounded,
-            colors.warning,
-            'Tu cuenta está suspendida temporalmente',
-            'Por el momento no podés recibir viajes. Revisá el vencimiento de tus papeles o comunicate con administración para reactivar tu legajo.',
-          ),
-          TaxiyaAccountStatus.revoked => (
-            Icons.block_rounded,
-            colors.error,
-            'Permiso revocado',
-            'Tu habilitación como chofer en TaxiYa fue dada de baja y no podés conectarte.',
-          ),
-          TaxiyaAccountStatus.active => (
-            Icons.check_circle_rounded,
-            colors.success,
-            'Cuenta habilitada',
-            'Ya podés operar.',
-          ),
-        };
+    final (
+      IconData icon,
+      Color accent,
+      String title,
+      String message,
+    ) = switch (status) {
+      TaxiyaAccountStatus.pending => (
+        Icons.hourglass_top_rounded,
+        Theme.of(context).colorScheme.primary,
+        'Tu legajo está en revisión',
+        'Un administrador está controlando tu carnet, habilitación municipal y vehículo. Apenas te aprueben, esta pantalla se va a abrir sola para que puedas conectarte.',
+      ),
+      TaxiyaAccountStatus.suspended => (
+        Icons.pause_circle_filled_rounded,
+        colors.warning,
+        'Tu cuenta está suspendida temporalmente',
+        'Por el momento no podés recibir viajes. Revisá el vencimiento de tus papeles o comunicate con administración para reactivar tu legajo.',
+      ),
+      TaxiyaAccountStatus.revoked => (
+        Icons.block_rounded,
+        colors.error,
+        'Permiso revocado',
+        'Tu habilitación como chofer en TaxiYa fue dada de baja y no podés conectarte.',
+      ),
+      TaxiyaAccountStatus.active => (
+        Icons.check_circle_rounded,
+        colors.success,
+        'Cuenta habilitada',
+        'Ya podés operar.',
+      ),
+    };
 
     return Scaffold(
       appBar: AppBar(title: const Text('Estado de tu cuenta')),
@@ -78,10 +82,9 @@ class DriverStatusGateScreen extends ConsumerWidget {
                       Text(
                         title,
                         textAlign: TextAlign.center,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w800),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Text(
@@ -171,8 +174,12 @@ class DriverStatusGateScreen extends ConsumerWidget {
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
                         onPressed: () async {
-                          await ref.read(supabaseClientProvider).auth.signOut();
-                          await ref.read(hiveCacheProvider).clearUserCache();
+                          await ref
+                              .read(corePlatformServiceProvider)
+                              .signOutCleanly(
+                                cache: ref.read(hiveCacheProvider),
+                              );
+                          ref.read(coreGateStateProvider.notifier).reset();
                         },
                         icon: const Icon(Icons.logout_rounded),
                         label: const Text('Cerrar sesión'),

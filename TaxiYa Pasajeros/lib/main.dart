@@ -10,10 +10,18 @@ import 'src/passenger_app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeTaxiyaCore();
+  await CorePlatformService.initializeFirebaseSafely();
   unawaited(TaxiyaAdRuntime.ensureInitialized());
   if (TaxiyaEnv.mapboxAccessToken.isNotEmpty) {
     MapboxOptions.setAccessToken(TaxiyaEnv.mapboxAccessToken);
   }
 
-  runApp(const ProviderScope(child: PassengerApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        coreAppConfigProvider.overrideWithValue(CoreAppConfig.pasajeros),
+      ],
+      child: const PassengerApp(),
+    ),
+  );
 }

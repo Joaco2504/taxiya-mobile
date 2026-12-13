@@ -17,8 +17,7 @@ final searchingTripsProvider = StreamProvider.autoDispose<List<Trip>>((
 ) {
   final profile = ref.watch(currentProfileProvider).value;
   final details = ref.watch(driverDetailsProvider).value;
-  final localities =
-      ref.watch(localitiesProvider).value ?? const <Locality>[];
+  final localities = ref.watch(localitiesProvider).value ?? const <Locality>[];
   final localityId = profile?.localityId ?? localities.firstOrNull?.id;
 
   if (profile == null ||

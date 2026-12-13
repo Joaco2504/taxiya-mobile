@@ -4,10 +4,7 @@ import 'package:taxiya_core/taxiya_core.dart';
 
 @immutable
 class PassengerGpsFix {
-  const PassengerGpsFix({
-    required this.point,
-    required this.accuracyMeters,
-  });
+  const PassengerGpsFix({required this.point, required this.accuracyMeters});
 
   final GeoPoint point;
   final double accuracyMeters;
@@ -17,10 +14,7 @@ class PassengerGpsFix {
 
 @immutable
 class PassengerGpsResult {
-  const PassengerGpsResult({
-    this.fix,
-    this.errorMessage,
-  });
+  const PassengerGpsResult({this.fix, this.errorMessage});
 
   final PassengerGpsFix? fix;
   final String? errorMessage;
@@ -63,18 +57,26 @@ abstract final class PassengerLocationService {
           timeLimit: Duration(seconds: 8),
         ),
       );
+      final point = GeoPoint(lat: pos.latitude, lng: pos.longitude);
+      try {
+        await const HiveCacheService().saveLastKnownGps(point);
+      } catch (_) {}
       return PassengerGpsResult(
         fix: PassengerGpsFix(
-          point: GeoPoint(lat: pos.latitude, lng: pos.longitude),
+          point: point,
           accuracyMeters: pos.accuracy,
         ),
       );
     } catch (_) {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null) {
+        final point = GeoPoint(lat: last.latitude, lng: last.longitude);
+        try {
+          await const HiveCacheService().saveLastKnownGps(point);
+        } catch (_) {}
         return PassengerGpsResult(
           fix: PassengerGpsFix(
-            point: GeoPoint(lat: last.latitude, lng: last.longitude),
+            point: point,
             accuracyMeters: last.accuracy > 0 ? last.accuracy : 50.0,
           ),
         );

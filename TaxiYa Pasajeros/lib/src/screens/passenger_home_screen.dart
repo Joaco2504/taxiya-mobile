@@ -41,10 +41,7 @@ class _InterpolatedDriverState {
 
 /// Mapa en tiempo real de TaxiYa Pasajeros con interpolación suave y selector de origen/destino.
 class PassengerHomeScreen extends ConsumerStatefulWidget {
-  const PassengerHomeScreen({
-    super.key,
-    required this.profile,
-  });
+  const PassengerHomeScreen({super.key, required this.profile});
 
   final Profile profile;
 
@@ -91,9 +88,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
   void initState() {
     super.initState();
     unawaited(
-      ref.read(subscriptionServiceProvider).ensureInitialized(
-        userId: widget.profile.id,
-      ),
+      ref
+          .read(subscriptionServiceProvider)
+          .ensureInitialized(userId: widget.profile.id),
     );
     _interpolationTimer = Timer.periodic(
       const Duration(milliseconds: 60),
@@ -157,9 +154,11 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
       ),
     ]);
 
-    _driverCircleManager = await map.annotations.createCircleAnnotationManager();
+    _driverCircleManager = await map.annotations
+        .createCircleAnnotationManager();
     _routeCircleManager = await map.annotations.createCircleAnnotationManager();
-    _landmarkLabelManager = await map.annotations.createPointAnnotationManager();
+    _landmarkLabelManager = await map.annotations
+        .createPointAnnotationManager();
 
     _driverCircleManager?.tapEvents(
       onTap: (CircleAnnotation ann) {
@@ -184,7 +183,8 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     );
 
     final latestDrivers =
-        ref.read(onlineDriversStreamProvider).value ?? const <OnlineDriverView>[];
+        ref.read(onlineDriversStreamProvider).value ??
+        const <OnlineDriverView>[];
     unawaited(_syncDriverMarkers(latestDrivers));
 
     final landmarks =
@@ -220,7 +220,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     if (manager == null) return;
 
     final now = DateTime.now();
-    final incomingIds = drivers.map((OnlineDriverView d) => d.details.userId).toSet();
+    final incomingIds = drivers
+        .map((OnlineDriverView d) => d.details.userId)
+        .toSet();
 
     // Eliminar marcadores de choferes que salieron de línea.
     final toRemove = _animatedDrivers.keys
@@ -268,8 +270,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
         existing.startedAt = now;
         existing.driver = driver;
         existing.circleAnnotation.circleColor = colorArgb;
-        existing.circleAnnotation.circleOpacity =
-            driver.isGpsStale ? 0.72 : 1.0;
+        existing.circleAnnotation.circleOpacity = driver.isGpsStale
+            ? 0.72
+            : 1.0;
         _driverByAnnotationId[existing.circleAnnotation.id] = driver;
       }
     }
@@ -333,10 +336,11 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
           geometry: Point(coordinates: Position(loc.lng, loc.lat)),
           textField: l.name,
           textSize: 11.5,
-          textColor: (l.isPublic
-                  ? TaxiyaColors.lightSecondary
-                  : TaxiyaColors.lightSuccess)
-              .toARGB32(),
+          textColor:
+              (l.isPublic
+                      ? TaxiyaColors.lightSecondary
+                      : TaxiyaColors.lightSuccess)
+                  .toARGB32(),
           textHaloColor: Colors.white.toARGB32(),
           textHaloWidth: 1.5,
         ),
@@ -436,9 +440,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
       final center = _currentLocality()?.center ?? CatamarcaDefaults.belen;
       await _flyTo(center, zoom: 14.2);
       if (mounted && res.errorMessage != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.errorMessage!)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(res.errorMessage!)));
       }
     }
   }
@@ -514,7 +518,8 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                   'Vehículo: ${d.carBrand ?? ''} ${d.carModel ?? ''} (${d.carColor ?? 'Sin color'}) · ${d.carType ?? ''}'
                       .trim(),
                 ),
-                if (d.showPlatePublic && (d.plateNumber?.isNotEmpty ?? false)) ...[
+                if (d.showPlatePublic &&
+                    (d.plateNumber?.isNotEmpty ?? false)) ...[
                   const SizedBox(height: 6),
                   Text(
                     'Patente: ${d.plateNumber}',
@@ -782,9 +787,8 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                     Navigator.of(ctx).pop();
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => const TaxiyaPlansScreen(
-                          role: TaxiyaRole.passenger,
-                        ),
+                        builder: (_) =>
+                            const TaxiyaPlansScreen(role: TaxiyaRole.passenger),
                       ),
                     );
                   },
@@ -989,17 +993,21 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     final reason = await showPassengerCancelReasonDialog(context);
     if (reason == null || !mounted) return;
     try {
-      await ref.read(taxiyaRepositoryProvider).updateTripStatus(
-        tripId: trip.id,
-        nextStatus: TripStatus.cancelled,
-        cancelReason: reason,
-        cancelledBy: widget.profile.id,
-        queueOffline: false,
-      );
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .updateTripStatus(
+            tripId: trip.id,
+            nextStatus: TripStatus.cancelled,
+            actor: 'passenger',
+            cancelReason: reason,
+            cancelledBy: widget.profile.id,
+            knownEventLog: trip.eventLog,
+            queueOffline: false,
+          );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Cancelaste el viaje.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Cancelaste el viaje.')));
       }
     } catch (_) {
       if (mounted) {
@@ -1015,72 +1023,24 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
   }
 
   Future<void> _handlePanic(Trip trip) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('Activar botón de pánico'),
-        content: const Text(
-          'Enviaremos una alerta prioritaria al centro operativo de TaxiYa con tu ubicación y los datos de este viaje.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: ctx.taxiyaColors.error,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Enviar alerta ahora'),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true || !mounted) return;
-
-    final fix = await PassengerLocationService.getCurrentFix();
-    final point =
-        fix.fix?.point ?? trip.originPoint ?? _currentLocality()?.center;
-    final coordsText = point != null
-        ? '${point.lat.toStringAsFixed(5)}, ${point.lng.toStringAsFixed(5)} · https://maps.google.com/?q=${point.lat},${point.lng}'
-        : 'Sin coordenadas GPS';
     final name = widget.profile.fullName?.trim().isNotEmpty == true
         ? widget.profile.fullName!
         : widget.profile.id;
-
-    try {
-      await ref.read(taxiyaRepositoryProvider).createSupportTicket(
-        userId: widget.profile.id,
-        tripId: trip.id,
-        localityId: trip.localityId ?? widget.profile.localityId,
-        category: 'Emergencia en viaje',
-        description:
-            'EMERGENCIA EN VIAJE — Pasajero: $name. Móvil: ${_assignedDriverSummary?.displayName ?? trip.driverId ?? 'N/D'}. GPS: $coordsText',
-        isEmergency: true,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            duration: Duration(seconds: 6),
-            content: Text(
-              'Alerta de emergencia enviada. El equipo de TaxiYa ya la recibió.',
-            ),
-          ),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No pudimos enviar la alerta sin conexión. Llamá al 911 si corrés peligro.',
-            ),
-          ),
-        );
-      }
-    }
+    await showTaxiyaEmergencySheet(
+      context: context,
+      repository: ref.read(taxiyaRepositoryProvider),
+      cache: ref.read(hiveCacheProvider),
+      trip: trip,
+      role: TaxiyaRole.passenger,
+      userName: name,
+      counterpartName: _assignedDriverSummary?.displayName,
+      plateNumber:
+          _assignedDriverSummary?.plateNumber ??
+          _assignedDriverSummary?.visiblePlateLabel,
+      fallbackPoint: trip.originPoint ?? _currentLocality()?.center,
+      resolveLiveGps: () async =>
+          (await PassengerLocationService.getCurrentFix()).fix?.point,
+    );
   }
 
   void _showCarPhotoPreview(String url) {
@@ -1113,8 +1073,10 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<List<OnlineDriverView>>>(
       onlineDriversStreamProvider,
-      (AsyncValue<List<OnlineDriverView>>? prev,
-          AsyncValue<List<OnlineDriverView>> next) {
+      (
+        AsyncValue<List<OnlineDriverView>>? prev,
+        AsyncValue<List<OnlineDriverView>> next,
+      ) {
         final items = next.value;
         if (items != null) {
           unawaited(_syncDriverMarkers(items));
@@ -1126,24 +1088,24 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
       },
     );
 
-    ref.listen<AsyncValue<Trip?>>(
-      activePassengerTripProvider,
-      (AsyncValue<Trip?>? prev, AsyncValue<Trip?> next) {
-        if (next.hasValue) {
-          unawaited(_handleTripChange(prev?.value, next.value));
-        }
-      },
-    );
+    ref.listen<AsyncValue<Trip?>>(activePassengerTripProvider, (
+      AsyncValue<Trip?>? prev,
+      AsyncValue<Trip?> next,
+    ) {
+      if (next.hasValue) {
+        unawaited(_handleTripChange(prev?.value, next.value));
+      }
+    });
 
-    ref.listen<AsyncValue<List<Landmark>>>(
-      passengerLandmarksProvider,
-      (AsyncValue<List<Landmark>>? prev, AsyncValue<List<Landmark>> next) {
-        final items = next.value;
-        if (items != null) {
-          unawaited(_syncLandmarkMarkers(items));
-        }
-      },
-    );
+    ref.listen<AsyncValue<List<Landmark>>>(passengerLandmarksProvider, (
+      AsyncValue<List<Landmark>>? prev,
+      AsyncValue<List<Landmark>> next,
+    ) {
+      final items = next.value;
+      if (items != null) {
+        unawaited(_syncLandmarkMarkers(items));
+      }
+    });
 
     final driversAsync = ref.watch(onlineDriversStreamProvider);
     final drivers = driversAsync.value ?? const <OnlineDriverView>[];
@@ -1153,7 +1115,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     final pendingReturnBase = ref.watch(pendingReturnTripProvider);
     final favoriteDrivers = widget.profile.isPremium
         ? (ref.watch(favoriteDriversProvider(widget.profile.id)).value ??
-            const <FavoriteDriverEntry>[])
+              const <FavoriteDriverEntry>[])
         : const <FavoriteDriverEntry>[];
     final isAssignedDriverFavorite =
         _assignedDriverSummary != null &&
@@ -1278,6 +1240,22 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                     subscriptionTier: widget.profile.subscriptionTier,
                     role: TaxiyaRole.passenger,
                     compact: true,
+                    onOpenSettings: () {
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PassengerSettingsScreen(),
+                        ),
+                      );
+                    },
+                    onOpenHelp: () {
+                      Navigator.of(context).pop();
+                      openPassengerHelpScreen(
+                        context: context,
+                        profile: widget.profile,
+                        localityName: locality?.name ?? 'Catamarca',
+                      );
+                    },
                   ),
                 ),
             ],
@@ -1308,10 +1286,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                   ),
                   Text(
                     '${drivers.length} taxis disponibles ahora',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.textSecondary,
-                    ),
+                    style: TextStyle(fontSize: 12, color: colors.textSecondary),
                   ),
                 ],
               ),
@@ -1487,9 +1462,10 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                                         child: TextButton.icon(
                                           onPressed: _submittingTrip
                                               ? null
-                                              : () => _requestPriorityReturnTrip(
-                                                    pendingReturnBase,
-                                                  ),
+                                              : () =>
+                                                    _requestPriorityReturnTrip(
+                                                      pendingReturnBase,
+                                                    ),
                                           icon: Icon(
                                             Icons.keyboard_return_rounded,
                                             color: scheme.onSecondary,
@@ -1542,8 +1518,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                         trip: activeTrip,
                         driverSummary: _assignedDriverSummary,
                         isFavoriteDriver: isAssignedDriverFavorite,
-                        onToggleFavoriteDriver:
-                            _assignedDriverSummary == null
+                        onToggleFavoriteDriver: _assignedDriverSummary == null
                             ? null
                             : () async {
                                 if (!widget.profile.isPremium) {
@@ -1604,11 +1579,10 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                           );
                         },
                         onShareWhatsApp: () async {
-                          final ok = await TaxiyaExternalLauncher
-                              .shareTripOnWhatsApp(
+                          final ok =
+                              await TaxiyaExternalLauncher.shareTripOnWhatsApp(
                                 originAddress:
-                                    activeTrip.originAddress ??
-                                    'Punto marcado',
+                                    activeTrip.originAddress ?? 'Punto marcado',
                                 destinationAddress: activeTrip.destAddress,
                                 driverName: _assignedDriverSummary?.displayName,
                                 vehicleSummary:
@@ -1650,9 +1624,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                                         onTap: _submittingTrip
                                             ? null
                                             : () => _requestTrip(
-                                                  repeatTemplate:
-                                                      lastCompletedTrip,
-                                                ),
+                                                repeatTemplate:
+                                                    lastCompletedTrip,
+                                              ),
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 12,
@@ -1745,7 +1719,8 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                                                     driver: FavoriteDriverEntry(
                                                       driverId: lastDriverId,
                                                       fullName:
-                                                          summary?.displayName ??
+                                                          summary
+                                                              ?.displayName ??
                                                           'Chofer TaxiYa',
                                                       vehicleLabel: summary
                                                           ?.vehicleDescription,
@@ -1930,6 +1905,20 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                         subscriptionTier: widget.profile.subscriptionTier,
                         role: TaxiyaRole.passenger,
                         compact: hasActiveTrip,
+                        onOpenSettings: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const PassengerSettingsScreen(),
+                            ),
+                          );
+                        },
+                        onOpenHelp: () {
+                          openPassengerHelpScreen(
+                            context: context,
+                            profile: widget.profile,
+                            localityName: locality?.name ?? 'Catamarca',
+                          );
+                        },
                       ),
                     ],
                   ],

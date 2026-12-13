@@ -141,20 +141,29 @@ abstract final class TaxiyaTheme {
 
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
-    final bg = isDark ? TaxiyaColors.darkBackground : TaxiyaColors.lightBackground;
+    final bg = isDark
+        ? TaxiyaColors.darkBackground
+        : TaxiyaColors.lightBackground;
     final card = isDark ? TaxiyaColors.darkCard : TaxiyaColors.lightCard;
     final border = isDark ? TaxiyaColors.darkBorder : TaxiyaColors.lightBorder;
-    final primary = isDark ? TaxiyaColors.darkPrimary : TaxiyaColors.lightPrimary;
-    final onPrimary =
-        isDark ? TaxiyaColors.darkOnPrimary : TaxiyaColors.lightOnPrimary;
-    final secondary =
-        isDark ? TaxiyaColors.darkSecondary : TaxiyaColors.lightSecondary;
-    final onSecondary =
-        isDark ? TaxiyaColors.darkOnSecondary : TaxiyaColors.lightOnSecondary;
-    final textPrimary =
-        isDark ? TaxiyaColors.darkTextPrimary : TaxiyaColors.lightTextPrimary;
-    final textSecondary =
-        isDark ? TaxiyaColors.darkTextSecondary : TaxiyaColors.lightTextSecondary;
+    final primary = isDark
+        ? TaxiyaColors.darkPrimary
+        : TaxiyaColors.lightPrimary;
+    final onPrimary = isDark
+        ? TaxiyaColors.darkOnPrimary
+        : TaxiyaColors.lightOnPrimary;
+    final secondary = isDark
+        ? TaxiyaColors.darkSecondary
+        : TaxiyaColors.lightSecondary;
+    final onSecondary = isDark
+        ? TaxiyaColors.darkOnSecondary
+        : TaxiyaColors.lightOnSecondary;
+    final textPrimary = isDark
+        ? TaxiyaColors.darkTextPrimary
+        : TaxiyaColors.lightTextPrimary;
+    final textSecondary = isDark
+        ? TaxiyaColors.darkTextSecondary
+        : TaxiyaColors.lightTextSecondary;
     final error = isDark ? TaxiyaColors.darkError : TaxiyaColors.lightError;
 
     final colorScheme = ColorScheme(
@@ -251,10 +260,7 @@ abstract final class TaxiyaTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -265,10 +271,7 @@ abstract final class TaxiyaTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       snackBarTheme: SnackBarThemeData(

@@ -25,10 +25,7 @@ class TaxiyaHelpGuideCardData {
 
 /// Pregunta frecuente local sobre funcionamiento y reglas de TaxiYa.
 class TaxiyaFaqItemData {
-  const TaxiyaFaqItemData({
-    required this.question,
-    required this.answer,
-  });
+  const TaxiyaFaqItemData({required this.question, required this.answer});
 
   final String question;
   final String answer;
@@ -106,14 +103,16 @@ class _TaxiyaHelpGuideScreenState extends ConsumerState<TaxiyaHelpGuideScreen> {
     }
     setState(() => _sendingTicket = true);
     try {
-      await ref.read(taxiyaRepositoryProvider).createSupportTicket(
-        userId: widget.profile.id,
-        tripId: widget.activeTripId,
-        localityId: widget.profile.localityId,
-        category: _selectedCategory,
-        description: desc,
-        isEmergency: false,
-      );
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .createSupportTicket(
+            userId: widget.profile.id,
+            tripId: widget.activeTripId,
+            localityId: widget.profile.localityId,
+            category: _selectedCategory,
+            description: desc,
+            isEmergency: false,
+          );
       _descCtrl.clear();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -197,8 +196,9 @@ class _TaxiyaHelpGuideScreenState extends ConsumerState<TaxiyaHelpGuideScreen> {
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
-                                  color: theme.colorScheme.primary
-                                      .withValues(alpha: 0.16),
+                                  color: theme.colorScheme.primary.withValues(
+                                    alpha: 0.16,
+                                  ),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
@@ -300,16 +300,13 @@ class _TaxiyaHelpGuideScreenState extends ConsumerState<TaxiyaHelpGuideScreen> {
                   const SizedBox(height: 6),
                   Text(
                     'Abre WhatsApp con tu ID, rol y localidad cargados para atenderte directo.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colors.textSecondary,
-                    ),
+                    style: TextStyle(fontSize: 13, color: colors.textSecondary),
                   ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: () async {
-                      final ok = await TaxiyaExternalLauncher
-                          .openWhatsAppSupport(
+                      final ok =
+                          await TaxiyaExternalLauncher.openWhatsAppSupport(
                             userId: widget.profile.id,
                             roleLabel: widget.roleLabel,
                             localityName: widget.localityName,
@@ -353,10 +350,8 @@ class _TaxiyaHelpGuideScreenState extends ConsumerState<TaxiyaHelpGuideScreen> {
                     value: _selectedCategory,
                     options: widget.ticketCategories
                         .map(
-                          (String c) => TaxiyaSelectorOption<String>(
-                            value: c,
-                            label: c,
-                          ),
+                          (String c) =>
+                              TaxiyaSelectorOption<String>(value: c, label: c),
                         )
                         .toList(),
                     onChanged: (String? value) {

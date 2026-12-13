@@ -35,10 +35,8 @@ class TaxiyaAvatar extends StatelessWidget {
             width: radius * 2,
             height: radius * 2,
             fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) => _InitialsBadge(
-              fullName: fullName,
-              radius: radius,
-            ),
+            errorBuilder: (context, error, stackTrace) =>
+                _InitialsBadge(fullName: fullName, radius: radius),
           ),
         ),
       );
@@ -108,10 +106,7 @@ class _InitialsBadge extends StatelessWidget {
       foregroundColor: scheme.onPrimary,
       child: Text(
         _initials,
-        style: TextStyle(
-          fontSize: radius * 0.72,
-          fontWeight: FontWeight.w700,
-        ),
+        style: TextStyle(fontSize: radius * 0.72, fontWeight: FontWeight.w700),
       ),
     );
   }

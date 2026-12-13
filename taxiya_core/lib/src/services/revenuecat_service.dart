@@ -195,8 +195,9 @@ class TaxiyaSubscriptionService {
         PurchaseParams.package(matchedPackage),
       );
       final resolvedTier = resolveTierFromCustomerInfo(result.customerInfo);
-      final finalTier =
-          resolvedTier == SubscriptionTier.free ? targetTier : resolvedTier;
+      final finalTier = resolvedTier == SubscriptionTier.free
+          ? targetTier
+          : resolvedTier;
       final expiresAt =
           _parseExpiration(result.customerInfo) ??
           DateTime.now().toUtc().add(const Duration(days: 30));
@@ -210,7 +211,8 @@ class TaxiyaSubscriptionService {
       return SubscriptionActionResult(
         success: true,
         tier: finalTier,
-        message: 'Suscripción ${finalTier.shortTitleAr} activada correctamente.',
+        message:
+            'Suscripción ${finalTier.shortTitleAr} activada correctamente.',
       );
     } on PlatformException catch (e) {
       final errorCode = PurchasesErrorHelper.getErrorCode(e);
@@ -275,7 +277,8 @@ class TaxiyaSubscriptionService {
       return const SubscriptionActionResult(
         success: false,
         tier: SubscriptionTier.free,
-        message: 'No pudimos restaurar tus compras. Intentá de nuevo con señal.',
+        message:
+            'No pudimos restaurar tus compras. Intentá de nuevo con señal.',
       );
     }
   }

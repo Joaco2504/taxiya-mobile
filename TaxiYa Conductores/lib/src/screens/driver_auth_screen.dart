@@ -114,8 +114,10 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
               accountStatus: TaxiyaAccountStatus.pending,
             );
           } else if (existing.role != TaxiyaRole.driver) {
-            await client.auth.signOut();
-            await ref.read(hiveCacheProvider).clearUserCache();
+            await ref
+                .read(corePlatformServiceProvider)
+                .signOutCleanly(cache: ref.read(hiveCacheProvider));
+            ref.read(coreGateStateProvider.notifier).reset();
             if (mounted) {
               setState(() {
                 _isErrorFeedback = true;
@@ -213,9 +215,7 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                             children: [
                               Text(
                                 'TaxiYa Conductores',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleLarge
+                                style: Theme.of(context).textTheme.titleLarge
                                     ?.copyWith(fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 2),
@@ -264,9 +264,7 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                               _isRegister
                                   ? 'Creá tu cuenta de chofer'
                                   : 'Ingresá con tu correo',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
+                              style: Theme.of(context).textTheme.titleMedium
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             const SizedBox(height: 16),
@@ -277,7 +275,9 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                                 decoration: const InputDecoration(
                                   labelText: 'Nombre y apellido',
                                   hintText: 'Ej: Carlos Mendoza',
-                                  prefixIcon: Icon(Icons.person_outline_rounded),
+                                  prefixIcon: Icon(
+                                    Icons.person_outline_rounded,
+                                  ),
                                 ),
                                 validator: (String? v) {
                                   if (v == null || v.trim().length < 3) {
@@ -354,11 +354,14 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                               obscureText: _obscurePassword,
                               decoration: InputDecoration(
                                 labelText: 'Contraseña',
-                                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                                prefixIcon: const Icon(
+                                  Icons.lock_outline_rounded,
+                                ),
                                 suffixIcon: IconButton(
                                   onPressed: () {
                                     setState(
-                                      () => _obscurePassword = !_obscurePassword,
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
                                     );
                                   },
                                   icon: Icon(
@@ -380,10 +383,11 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                               Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
-                                  color: (_isErrorFeedback
-                                          ? colors.error
-                                          : colors.success)
-                                      .withValues(alpha: 0.12),
+                                  color:
+                                      (_isErrorFeedback
+                                              ? colors.error
+                                              : colors.success)
+                                          .withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(10),
                                   border: Border.all(
                                     color: _isErrorFeedback
@@ -404,8 +408,9 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
                             ],
                             const SizedBox(height: 18),
                             FilledButton(
-                              onPressed:
-                                  _loading ? null : () => _submit(localities),
+                              onPressed: _loading
+                                  ? null
+                                  : () => _submit(localities),
                               child: _loading
                                   ? const SizedBox(
                                       height: 22,

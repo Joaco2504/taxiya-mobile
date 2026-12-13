@@ -52,7 +52,8 @@ Future<void> openDriverHelpScreen({
                 'No. TaxiYa nunca descuenta porcentaje por tus viajes ni fija tarifas. Trabajás con reloj taxímetro o tarifa habilitada local.',
           ),
           TaxiyaFaqItemData(
-            question: '¿Qué pasa si acepto un viaje y no avanzo hacia el origen?',
+            question:
+                '¿Qué pasa si acepto un viaje y no avanzo hacia el origen?',
             answer:
                 'A los 3 minutos sin acercarte suena un aviso preventivo y a los 4 minutos el pedido se libera automáticamente para otro móvil.',
           ),

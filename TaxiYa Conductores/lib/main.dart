@@ -11,11 +11,19 @@ import 'src/services/driver_location_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeTaxiyaCore();
+  await CorePlatformService.initializeFirebaseSafely();
   unawaited(TaxiyaAdRuntime.ensureInitialized());
   if (TaxiyaEnv.mapboxAccessToken.isNotEmpty) {
     MapboxOptions.setAccessToken(TaxiyaEnv.mapboxAccessToken);
   }
   await configureDriverBackgroundService();
 
-  runApp(const ProviderScope(child: DriverApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        coreAppConfigProvider.overrideWithValue(CoreAppConfig.conductores),
+      ],
+      child: const DriverApp(),
+    ),
+  );
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import 'providers/passenger_providers.dart';
 import 'screens/passenger_auth_screen.dart';
 import 'screens/passenger_blocked_screen.dart';
 import 'screens/passenger_home_screen.dart';
@@ -40,25 +41,35 @@ class _PassengerRootGate extends ConsumerWidget {
 
     final profileAsync = ref.watch(currentProfileProvider);
     final profile = profileAsync.value;
+    final activeTrip = ref.watch(activePassengerTripProvider).value;
+
+    Widget content;
     if (profileAsync.isLoading && profile == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (profile == null) {
-      return _PassengerProfileSyncScreen(
+      content = const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    } else if (profile == null) {
+      content = _PassengerProfileSyncScreen(
         onRetry: () => ref.invalidate(currentProfileProvider),
         onSignOut: () async {
-          await ref.read(supabaseClientProvider).auth.signOut();
-          await ref.read(hiveCacheProvider).clearUserCache();
+          await ref
+              .read(corePlatformServiceProvider)
+              .signOutCleanly(cache: ref.read(hiveCacheProvider));
+          ref.read(coreGateStateProvider.notifier).reset();
         },
       );
-    }
-
-    if (profile.accountStatus == TaxiyaAccountStatus.suspended ||
+    } else if (profile.accountStatus == TaxiyaAccountStatus.suspended ||
         profile.accountStatus == TaxiyaAccountStatus.revoked) {
-      return PassengerBlockedScreen(profile: profile);
+      content = PassengerBlockedScreen(profile: profile);
+    } else {
+      content = PassengerHomeScreen(profile: profile);
     }
 
-    return PassengerHomeScreen(profile: profile);
+    return CorePlatformLifecycleHost(
+      profile: profile,
+      activeTrip: activeTrip,
+      child: content,
+    );
   }
 }
 
@@ -88,10 +99,9 @@ class _PassengerProfileSyncScreen extends StatelessWidget {
                   Text(
                     'Preparando tu cuenta',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(

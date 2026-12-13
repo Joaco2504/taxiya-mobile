@@ -111,7 +111,10 @@ class PassengerActiveTripCard extends StatelessWidget {
               'Salida: ${trip.originAddress ?? 'Punto marcado'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
+              ),
             ),
             if (trip.destAddress != null && trip.destAddress!.isNotEmpty)
               Text(
@@ -226,7 +229,8 @@ class PassengerActiveTripCard extends StatelessWidget {
                       driverSummary!.carPhotoUrl!.trim().isNotEmpty) ...[
                     const SizedBox(width: 8),
                     GestureDetector(
-                      onTap: () => onInspectCarPhoto(driverSummary!.carPhotoUrl!),
+                      onTap: () =>
+                          onInspectCarPhoto(driverSummary!.carPhotoUrl!),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: Image.network(
@@ -277,7 +281,10 @@ class PassengerActiveTripCard extends StatelessWidget {
                 if (driverSummary != null) ...[
                   FilledButton.icon(
                     onPressed: onOpenChat,
-                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                    icon: const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                    ),
                     label: const Text('Chat'),
                   ),
                   OutlinedButton.icon(
@@ -285,6 +292,11 @@ class PassengerActiveTripCard extends StatelessWidget {
                     icon: const Icon(Icons.share_rounded, size: 18),
                     label: const Text('Compartir'),
                   ),
+                ],
+                if (trip.driverId != null &&
+                    trip.driverId!.trim().isNotEmpty &&
+                    !trip.status.isSearching &&
+                    !trip.status.isTerminal)
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: colors.error,
@@ -294,7 +306,6 @@ class PassengerActiveTripCard extends StatelessWidget {
                     icon: const Icon(Icons.warning_rounded, size: 18),
                     label: const Text('Pánico'),
                   ),
-                ],
                 if (trip.status.isSearching ||
                     trip.status == TripStatus.accepted ||
                     trip.status == TripStatus.arriving ||

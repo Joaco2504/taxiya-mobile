@@ -29,8 +29,7 @@ final onlineDriversStreamProvider =
       final companies =
           ref.watch(taxiCompaniesProvider).value ?? const <TaxiCompany>[];
 
-      final localityId =
-          profile?.localityId ?? localities.firstOrNull?.id;
+      final localityId = profile?.localityId ?? localities.firstOrNull?.id;
       if (localityId == null) {
         return Stream<List<OnlineDriverView>>.value(const <OnlineDriverView>[]);
       }
@@ -43,11 +42,13 @@ final onlineDriversStreamProvider =
         }
       }
 
-      return ref.watch(taxiyaRepositoryProvider).watchOnlineDrivers(
-        localityId: localityId,
-        locality: matchedLocality,
-        companies: companies,
-      );
+      return ref
+          .watch(taxiyaRepositoryProvider)
+          .watchOnlineDrivers(
+            localityId: localityId,
+            locality: matchedLocality,
+            companies: companies,
+          );
     });
 
 /// Puntos de referencia públicos aprobados y destinos privados del pasajero.
@@ -57,17 +58,20 @@ final passengerLandmarksProvider = FutureProvider<List<Landmark>>((Ref ref) {
   final localityId = profile?.localityId ?? localities.firstOrNull?.id;
   if (localityId == null) return const <Landmark>[];
 
-  return ref.watch(taxiyaRepositoryProvider).fetchLandmarks(
-    localityId: localityId,
-    userId: profile?.id,
-  );
+  return ref
+      .watch(taxiyaRepositoryProvider)
+      .fetchLandmarks(localityId: localityId, userId: profile?.id);
 });
 
 /// Último viaje registrado del pasajero en tiempo real.
-final activePassengerTripProvider = StreamProvider.autoDispose<Trip?>((Ref ref) {
+final activePassengerTripProvider = StreamProvider.autoDispose<Trip?>((
+  Ref ref,
+) {
   final profile = ref.watch(currentProfileProvider).value;
   if (profile == null) return Stream<Trip?>.value(null);
-  return ref.watch(taxiyaRepositoryProvider).watchLatestPassengerTrip(profile.id);
+  return ref
+      .watch(taxiyaRepositoryProvider)
+      .watchLatestPassengerTrip(profile.id);
 });
 
 /// Último viaje completado del pasajero para "Repetir último viaje".

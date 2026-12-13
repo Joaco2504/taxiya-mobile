@@ -4,10 +4,7 @@ import 'package:taxiya_core/taxiya_core.dart';
 
 /// Bloqueo instantáneo cuando la cuenta del pasajero está suspendida o revocada.
 class PassengerBlockedScreen extends ConsumerWidget {
-  const PassengerBlockedScreen({
-    super.key,
-    required this.profile,
-  });
+  const PassengerBlockedScreen({super.key, required this.profile});
 
   final Profile profile;
 
@@ -55,10 +52,9 @@ class PassengerBlockedScreen extends ConsumerWidget {
                             ? 'Tu cuenta fue revocada'
                             : 'Tu cuenta está suspendida',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w800),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Text(
@@ -74,8 +70,12 @@ class PassengerBlockedScreen extends ConsumerWidget {
                       const SizedBox(height: 20),
                       OutlinedButton.icon(
                         onPressed: () async {
-                          await ref.read(supabaseClientProvider).auth.signOut();
-                          await ref.read(hiveCacheProvider).clearUserCache();
+                          await ref
+                              .read(corePlatformServiceProvider)
+                              .signOutCleanly(
+                                cache: ref.read(hiveCacheProvider),
+                              );
+                          ref.read(coreGateStateProvider.notifier).reset();
                         },
                         icon: const Icon(Icons.logout_rounded),
                         label: const Text('Cerrar sesión'),

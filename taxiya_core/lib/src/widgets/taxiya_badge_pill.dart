@@ -61,10 +61,26 @@ class TaxiyaBadgeArtwork extends StatelessWidget {
         child: locked
             ? ColorFiltered(
                 colorFilter: const ColorFilter.matrix(<double>[
-                  0.2126, 0.7152, 0.0722, 0, 0,
-                  0.2126, 0.7152, 0.0722, 0, 0,
-                  0.2126, 0.7152, 0.0722, 0, 0,
-                  0, 0, 0, 1, 0,
+                  0.2126,
+                  0.7152,
+                  0.0722,
+                  0,
+                  0,
+                  0.2126,
+                  0.7152,
+                  0.0722,
+                  0,
+                  0,
+                  0.2126,
+                  0.7152,
+                  0.0722,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
                 ]),
                 child: rawImage,
               )
@@ -130,7 +146,10 @@ class _VectorMedalFallback extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: <Color>[lighter, color, darker],
         ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.72), width: 1.5),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.72),
+          width: 1.5,
+        ),
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: color.withValues(alpha: 0.32),
@@ -142,11 +161,7 @@ class _VectorMedalFallback extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Icon(
-            icon,
-            size: size * 0.48,
-            color: Colors.white,
-          ),
+          Icon(icon, size: size * 0.48, color: Colors.white),
           Positioned(
             bottom: size * 0.08,
             child: Container(

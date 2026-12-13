@@ -309,7 +309,10 @@ class DriverActiveTripPanel extends StatelessWidget {
               'Subida: ${trip.originAddress ?? 'Punto en mapa'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             if (trip.destAddress != null && trip.destAddress!.isNotEmpty)
               Text(
@@ -443,8 +446,7 @@ class DriverActiveTripPanel extends StatelessWidget {
         fg = scheme.onSecondary;
       case TripStatus.inProgress:
         if (trip.isRoundTrip) {
-          label =
-              'Llegamos · Esperar regreso (${trip.waitMinutes ?? 10} min)';
+          label = 'Llegamos · Esperar regreso (${trip.waitMinutes ?? 10} min)';
           target = TripStatus.waitingReturn;
           bg = colors.warning;
           fg = Colors.white;

@@ -98,7 +98,8 @@ class HiveCacheService {
   Future<void> setNotifyPromos(bool value) =>
       _settingsBox.put('notify_promos', value);
 
-  String? get driverMobileUnit => _settingsBox.get('driver_mobile_unit') as String?;
+  String? get driverMobileUnit =>
+      _settingsBox.get('driver_mobile_unit') as String?;
   Future<void> setDriverMobileUnit(String? value) async {
     if (value == null || value.trim().isEmpty) {
       await _settingsBox.delete('driver_mobile_unit');
@@ -109,11 +110,34 @@ class HiveCacheService {
 
   /// Guarda la última coordenada pendiente si falla el 4G para reintentar al volver la señal.
   Future<void> savePendingGps(GeoPoint point) async {
+    await saveLastKnownGps(point);
     await _coreBox.put('pending_gps', {
       'lat': point.lat,
       'lng': point.lng,
-      'ts': DateTime.now().toIso8601String(),
+      'ts': DateTime.now().toUtc().toIso8601String(),
     });
+  }
+
+  /// Guarda siempre la última coordenada GPS real en Hive (no se borra al sincronizar 4G)
+  /// para respaldar el SMS de pánico sin internet.
+  Future<void> saveLastKnownGps(GeoPoint point) async {
+    await _coreBox.put('last_known_gps', <String, dynamic>{
+      'lat': point.lat,
+      'lng': point.lng,
+      'ts': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  GeoPoint? loadLastKnownGps() {
+    final raw = _coreBox.get('last_known_gps');
+    if (raw is Map) {
+      final lat = (raw['lat'] as num?)?.toDouble();
+      final lng = (raw['lng'] as num?)?.toDouble();
+      if (lat != null && lng != null) {
+        return GeoPoint(lat: lat, lng: lng);
+      }
+    }
+    return loadPendingGps();
   }
 
   GeoPoint? loadPendingGps() {
@@ -144,9 +168,7 @@ class HiveCacheService {
     final raw = _coreBox.get('active_trip') as String?;
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Trip.fromJson(
-        Map<String, dynamic>.from(jsonDecode(raw) as Map),
-      );
+      return Trip.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
     } catch (_) {
       return null;
     }
@@ -160,9 +182,7 @@ class HiveCacheService {
     final raw = _coreBox.get('last_completed_trip') as String?;
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Trip.fromJson(
-        Map<String, dynamic>.from(jsonDecode(raw) as Map),
-      );
+      return Trip.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
     } catch (_) {
       return null;
     }
@@ -180,9 +200,7 @@ class HiveCacheService {
     final raw = _coreBox.get('pending_return_trip') as String?;
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Trip.fromJson(
-        Map<String, dynamic>.from(jsonDecode(raw) as Map),
-      );
+      return Trip.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
     } catch (_) {
       return null;
     }
@@ -199,9 +217,7 @@ class HiveCacheService {
     if (raw == null || raw.isEmpty) return <Map<String, dynamic>>[];
     try {
       final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } catch (_) {
       return <Map<String, dynamic>>[];
     }
@@ -217,7 +233,10 @@ class HiveCacheService {
     await _coreBox.put('pending_trip_mutations', jsonEncode(items));
   }
 
-  Future<void> saveDriverBadges(String driverId, List<DriverBadge> badges) async {
+  Future<void> saveDriverBadges(
+    String driverId,
+    List<DriverBadge> badges,
+  ) async {
     final encoded = jsonEncode(badges.map((e) => e.toCacheJson()).toList());
     await _coreBox.put('driver_badges_$driverId', encoded);
   }
@@ -301,12 +320,14 @@ class HiveCacheService {
       }
     }
 
-    final activeStartRaw = _coreBox.get('driver_online_session_start') as String?;
+    final activeStartRaw =
+        _coreBox.get('driver_online_session_start') as String?;
     if (activeStartRaw != null && activeStartRaw.isNotEmpty) {
       final activeStart = DateTime.tryParse(activeStartRaw);
       if (activeStart != null && currentUtc.isAfter(activeStart)) {
-        final effectiveStart =
-            activeStart.isBefore(sinceUtc) ? sinceUtc : activeStart;
+        final effectiveStart = activeStart.isBefore(sinceUtc)
+            ? sinceUtc
+            : activeStart;
         if (currentUtc.isAfter(effectiveStart)) {
           totalSeconds += currentUtc.difference(effectiveStart).inSeconds;
         }
@@ -321,9 +342,7 @@ class HiveCacheService {
     if (raw == null || raw.isEmpty) return <Map<String, String>>[];
     try {
       final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map((e) => Map<String, String>.from(e as Map))
-          .toList();
+      return decoded.map((e) => Map<String, String>.from(e as Map)).toList();
     } catch (_) {
       return <Map<String, String>>[];
     }
@@ -372,23 +391,33 @@ class HiveCacheService {
     }
   }
 
-  // ---- Publicidad local, Suscripciones y Beneficios Premium ----
+  // ---- Publicidad unificada (`core`), Suscripciones y Beneficios Premium ----
 
-  Future<void> saveAdBanners(String localityId, List<AdBanner> items) async {
-    final encoded = jsonEncode(items.map((e) => e.toCacheJson()).toList());
-    await _coreBox.put('ad_banners_$localityId', encoded);
+  /// Guarda o elimina el último banner unificado recibido desde `core.get_active_banner`.
+  Future<void> saveCoreBanner(
+    String cacheKey,
+    Map<String, dynamic>? bannerJson,
+  ) async {
+    final key = 'core_banner_$cacheKey';
+    if (bannerJson == null) {
+      await _coreBox.delete(key);
+      return;
+    }
+    await _coreBox.put(key, jsonEncode(bannerJson));
   }
 
-  List<AdBanner> loadAdBanners(String localityId) {
-    final raw = _coreBox.get('ad_banners_$localityId') as String?;
-    if (raw == null || raw.isEmpty) return const <AdBanner>[];
+  /// Carga el último banner de `core` cacheado para respaldo ante falta de señal.
+  Map<String, dynamic>? loadCoreBanner(String cacheKey) {
+    final raw = _coreBox.get('core_banner_$cacheKey') as String?;
+    if (raw == null || raw.isEmpty) return null;
     try {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map((e) => AdBanner.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+      return null;
     } catch (_) {
-      return const <AdBanner>[];
+      return null;
     }
   }
 

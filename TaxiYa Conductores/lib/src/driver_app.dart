@@ -7,6 +7,7 @@ import 'screens/driver_auth_screen.dart';
 import 'screens/driver_home_screen.dart';
 import 'screens/driver_onboarding_screen.dart';
 import 'screens/driver_status_gate_screen.dart';
+import 'services/driver_location_service.dart';
 
 /// Aplicación principal de TaxiYa Conductores.
 class DriverApp extends ConsumerWidget {
@@ -49,47 +50,63 @@ class _DriverRootGateState extends ConsumerState<_DriverRootGate> {
 
     final profileAsync = ref.watch(currentProfileProvider);
     final profile = profileAsync.value;
+    final activeTrip = ref.watch(activeDriverTripProvider).value;
+
+    Widget content;
     if (profileAsync.isLoading && profile == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (profile == null) {
-      return _DriverProfileSyncScreen(
+      content = const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    } else if (profile == null) {
+      content = _DriverProfileSyncScreen(
         onRetry: () => ref.invalidate(currentProfileProvider),
         onSignOut: () async {
-          await ref.read(supabaseClientProvider).auth.signOut();
-          await ref.read(hiveCacheProvider).clearUserCache();
+          await ref
+              .read(corePlatformServiceProvider)
+              .signOutCleanly(
+                cache: ref.read(hiveCacheProvider),
+                beforeSignOut: DriverLocationController.stopBackgroundService,
+              );
+          ref.read(coreGateStateProvider.notifier).reset();
         },
       );
+    } else {
+      final detailsAsync = ref.watch(driverDetailsProvider);
+      final details = detailsAsync.value;
+      if (detailsAsync.isLoading && details == null) {
+        content = const Scaffold(
+          body: Center(child: CircularProgressIndicator()),
+        );
+      } else if (_editingDossier ||
+          details == null ||
+          !details.hasCompleteDossier) {
+        content = DriverOnboardingScreen(
+          profile: profile,
+          existingDetails: details,
+          onCompleted: _editingDossier
+              ? () => setState(() => _editingDossier = false)
+              : null,
+        );
+      } else if (profile.accountStatus != TaxiyaAccountStatus.active) {
+        content = DriverStatusGateScreen(
+          profile: profile,
+          details: details,
+          onEditDossier: () => setState(() => _editingDossier = true),
+        );
+      } else {
+        content = DriverHomeScreen(
+          profile: profile,
+          details: details,
+          onEditDossier: () => setState(() => _editingDossier = true),
+        );
+      }
     }
 
-    final detailsAsync = ref.watch(driverDetailsProvider);
-    final details = detailsAsync.value;
-    if (detailsAsync.isLoading && details == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
-    if (_editingDossier || details == null || !details.hasCompleteDossier) {
-      return DriverOnboardingScreen(
-        profile: profile,
-        existingDetails: details,
-        onCompleted: _editingDossier
-            ? () => setState(() => _editingDossier = false)
-            : null,
-      );
-    }
-
-    if (profile.accountStatus != TaxiyaAccountStatus.active) {
-      return DriverStatusGateScreen(
-        profile: profile,
-        details: details,
-        onEditDossier: () => setState(() => _editingDossier = true),
-      );
-    }
-
-    return DriverHomeScreen(
+    return CorePlatformLifecycleHost(
       profile: profile,
-      details: details,
-      onEditDossier: () => setState(() => _editingDossier = true),
+      activeTrip: activeTrip,
+      onBeforeSignOut: DriverLocationController.stopBackgroundService,
+      child: content,
     );
   }
 }
@@ -120,10 +137,9 @@ class _DriverProfileSyncScreen extends StatelessWidget {
                   Text(
                     'Preparando tu perfil de chofer',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Text(

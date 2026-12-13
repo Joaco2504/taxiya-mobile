@@ -191,8 +191,8 @@ Future<void> showPassengerRatingModal({
                       label: Text(
                         passengerProfile.isPremium
                             ? (isFavorite
-                                ? 'Guardado en Taxistas Favoritos (+10 s)'
-                                : 'Marcar como Taxista favorito')
+                                  ? 'Guardado en Taxistas Favoritos (+10 s)'
+                                  : 'Marcar como Taxista favorito')
                             : 'Taxista favorito (exclusivo Premium)',
                       ),
                     ),
@@ -232,7 +232,9 @@ Future<void> showPassengerRatingModal({
                             Navigator.of(ctx).pop();
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               const SnackBar(
-                                content: Text('Gracias por calificar el viaje.'),
+                                content: Text(
+                                  'Gracias por calificar el viaje.',
+                                ),
                               ),
                             );
                           }
@@ -279,8 +281,9 @@ Future<void> showPassengerFavoriteDriversSheet({
         builder: (BuildContext context, WidgetRef ref, _) {
           final colors = context.taxiyaColors;
           final scheme = Theme.of(context).colorScheme;
-          final favsAsync =
-              ref.watch(favoriteDriversProvider(passengerProfile.id));
+          final favsAsync = ref.watch(
+            favoriteDriversProvider(passengerProfile.id),
+          );
           final favs = favsAsync.value ?? const <FavoriteDriverEntry>[];
 
           return SafeArea(

@@ -52,10 +52,7 @@ class TaxiyaSelectorField<T> extends StatelessWidget {
     return null;
   }
 
-  Future<void> _openSheet(
-    BuildContext context,
-    FormFieldState<T> field,
-  ) async {
+  Future<void> _openSheet(BuildContext context, FormFieldState<T> field) async {
     FocusScope.of(context).unfocus();
     final semantic = context.taxiyaColors;
     final theme = Theme.of(context);

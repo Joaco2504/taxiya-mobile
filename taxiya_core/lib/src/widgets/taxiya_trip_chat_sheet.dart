@@ -87,11 +87,13 @@ class _TaxiyaTripChatSheetState extends ConsumerState<TaxiyaTripChatSheet> {
     if (clean.isEmpty || _sending) return;
     setState(() => _sending = true);
     try {
-      await ref.read(taxiyaRepositoryProvider).sendTripMessage(
-        tripId: widget.tripId,
-        senderId: widget.currentUserId,
-        message: clean,
-      );
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .sendTripMessage(
+            tripId: widget.tripId,
+            senderId: widget.currentUserId,
+            message: clean,
+          );
       _msgCtrl.clear();
       if (_scrollCtrl.hasClients) {
         unawaited(
@@ -147,9 +149,7 @@ class _TaxiyaTripChatSheetState extends ConsumerState<TaxiyaTripChatSheet> {
                         children: [
                           Text(
                             'Chat con ${widget.counterpartName}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
+                            style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w800),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -158,8 +158,8 @@ class _TaxiyaTripChatSheetState extends ConsumerState<TaxiyaTripChatSheet> {
                           Text(
                             trip != null && trip.status.isTerminal
                                 ? (writable
-                                    ? 'Podés escribir durante $minsLeft min más'
-                                    : 'Chat cerrado tras finalizar el viaje')
+                                      ? 'Podés escribir durante $minsLeft min más'
+                                      : 'Chat cerrado tras finalizar el viaje')
                                 : 'Mensajes del viaje en vivo',
                             style: TextStyle(
                               fontSize: 12.5,
@@ -174,8 +174,10 @@ class _TaxiyaTripChatSheetState extends ConsumerState<TaxiyaTripChatSheet> {
                     if (hasPhone)
                       OutlinedButton.icon(
                         onPressed: () async {
-                          final ok = await TaxiyaExternalLauncher
-                              .openPhoneDialer(widget.counterpartPhone);
+                          final ok =
+                              await TaxiyaExternalLauncher.openPhoneDialer(
+                                widget.counterpartPhone,
+                              );
                           if (!ok && context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -196,94 +198,99 @@ class _TaxiyaTripChatSheetState extends ConsumerState<TaxiyaTripChatSheet> {
               Expanded(
                 child: StreamBuilder<List<TripMessage>>(
                   stream: repo.watchTripMessages(widget.tripId),
-                  builder: (
-                    BuildContext context,
-                    AsyncSnapshot<List<TripMessage>> snap,
-                  ) {
-                    final messages = snap.data ?? const <TripMessage>[];
-                    if (snap.connectionState == ConnectionState.waiting &&
-                        messages.isEmpty) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (messages.isEmpty) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            'Todavía no hay mensajes en este viaje. Elegí una respuesta rápida o escribí abajo.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: colors.textSecondary),
-                          ),
-                        ),
-                      );
-                    }
-                    return ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.all(14),
-                      itemCount: messages.length,
-                      itemBuilder: (BuildContext context, int index) {
-                        final msg = messages[index];
-                        final isMine = msg.senderId == widget.currentUserId;
-                        final scheme = Theme.of(context).colorScheme;
-                        return Align(
-                          alignment: isMine
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            constraints: BoxConstraints(
-                              maxWidth: MediaQuery.sizeOf(context).width * 0.74,
+                  builder:
+                      (
+                        BuildContext context,
+                        AsyncSnapshot<List<TripMessage>> snap,
+                      ) {
+                        final messages = snap.data ?? const <TripMessage>[];
+                        if (snap.connectionState == ConnectionState.waiting &&
+                            messages.isEmpty) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        if (messages.isEmpty) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'Todavía no hay mensajes en este viaje. Elegí una respuesta rápida o escribí abajo.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: colors.textSecondary),
+                              ),
                             ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isMine
-                                  ? scheme.primary
-                                  : colors.surfaceCard,
-                              borderRadius: BorderRadius.circular(14),
-                              border: isMine
-                                  ? null
-                                  : Border.all(color: colors.border),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: isMine
-                                  ? CrossAxisAlignment.end
-                                  : CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  msg.message,
-                                  style: TextStyle(
-                                    color: isMine
-                                        ? scheme.onPrimary
-                                        : scheme.onSurface,
-                                    fontSize: 14.5,
-                                  ),
+                          );
+                        }
+                        return ListView.builder(
+                          controller: _scrollCtrl,
+                          padding: const EdgeInsets.all(14),
+                          itemCount: messages.length,
+                          itemBuilder: (BuildContext context, int index) {
+                            final msg = messages[index];
+                            final isMine = msg.senderId == widget.currentUserId;
+                            final scheme = Theme.of(context).colorScheme;
+                            return Align(
+                              alignment: isMine
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                constraints: BoxConstraints(
+                                  maxWidth:
+                                      MediaQuery.sizeOf(context).width * 0.74,
                                 ),
-                                if (msg.createdAt != null) ...[
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    TaxiyaDateUtils.formatTime(
-                                      context,
-                                      msg.createdAt!,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isMine
+                                      ? scheme.primary
+                                      : colors.surfaceCard,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: isMine
+                                      ? null
+                                      : Border.all(color: colors.border),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: isMine
+                                      ? CrossAxisAlignment.end
+                                      : CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      msg.message,
+                                      style: TextStyle(
+                                        color: isMine
+                                            ? scheme.onPrimary
+                                            : scheme.onSurface,
+                                        fontSize: 14.5,
+                                      ),
                                     ),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: isMine
-                                          ? scheme.onPrimary
-                                                .withValues(alpha: 0.75)
-                                          : colors.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
+                                    if (msg.createdAt != null) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        TaxiyaDateUtils.formatTime(
+                                          context,
+                                          msg.createdAt!,
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: isMine
+                                              ? scheme.onPrimary.withValues(
+                                                  alpha: 0.75,
+                                                )
+                                              : colors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
                         );
                       },
-                    );
-                  },
                 ),
               ),
               if (!writable)

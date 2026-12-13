@@ -189,8 +189,7 @@ class _DriverOnboardingScreenState
     final hasSelfie =
         _selfieBytes != null || (d?.selfieUrl?.isNotEmpty ?? false);
     final hasFront =
-        _licenseFrontBytes != null ||
-        (d?.licenseFrontUrl?.isNotEmpty ?? false);
+        _licenseFrontBytes != null || (d?.licenseFrontUrl?.isNotEmpty ?? false);
     final hasBack =
         _licenseBackBytes != null || (d?.licenseBackUrl?.isNotEmpty ?? false);
     final hasPermit =
@@ -277,13 +276,11 @@ class _DriverOnboardingScreenState
 
       await repo.updateProfileFields(uid, <String, dynamic>{
         'locality_id': ?_localityId,
-        if (existing == null) 'account_status': TaxiyaAccountStatus.pending.name,
+        if (existing == null)
+          'account_status': TaxiyaAccountStatus.pending.name,
       });
 
-      final expiryIso = _permitExpiryDate!
-          .toIso8601String()
-          .split('T')
-          .first;
+      final expiryIso = _permitExpiryDate!.toIso8601String().split('T').first;
 
       final cleanDni = _dniCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
       final cleanMobileNum = _mobileUnitCtrl.text.trim();
@@ -366,8 +363,10 @@ class _DriverOnboardingScreenState
               onPressed: _submitting
                   ? null
                   : () async {
-                      await ref.read(supabaseClientProvider).auth.signOut();
-                      await ref.read(hiveCacheProvider).clearUserCache();
+                      await ref
+                          .read(corePlatformServiceProvider)
+                          .signOutCleanly(cache: ref.read(hiveCacheProvider));
+                      ref.read(coreGateStateProvider.notifier).reset();
                     },
               child: const Text('Salir'),
             ),
@@ -464,7 +463,9 @@ class _DriverOnboardingScreenState
                           ? const SizedBox(
                               width: 22,
                               height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                              ),
                             )
                           : Text(
                               _step < 2

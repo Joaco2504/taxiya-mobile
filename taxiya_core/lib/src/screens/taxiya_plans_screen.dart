@@ -128,8 +128,8 @@ class _TaxiyaPlansScreenState extends ConsumerState<TaxiyaPlansScreen> {
                             activeTier.isPremium
                                 ? Icons.workspace_premium_rounded
                                 : activeTier.hidesAds
-                                    ? Icons.verified_user_outlined
-                                    : Icons.local_taxi_outlined,
+                                ? Icons.verified_user_outlined
+                                : Icons.local_taxi_outlined,
                             color: scheme.primary,
                           ),
                         ),
@@ -148,8 +148,8 @@ class _TaxiyaPlansScreenState extends ConsumerState<TaxiyaPlansScreen> {
                                 activeTier.isFree
                                     ? 'Tenés acceso completo a viajes y seguridad con publicidad local.'
                                     : profile?.subscriptionExpiresAt != null
-                                        ? 'Renovación / vigencia estimada hasta ${TaxiyaDateUtils.formatDateAr(profile!.subscriptionExpiresAt!.toLocal())}.'
-                                        : 'Beneficios activos en tu cuenta de TaxiYa.',
+                                    ? 'Renovación / vigencia estimada hasta ${TaxiyaDateUtils.formatDateAr(profile!.subscriptionExpiresAt!.toLocal())}.'
+                                    : 'Beneficios activos en tu cuenta de TaxiYa.',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: semantic.textSecondary,
@@ -209,10 +209,11 @@ class _TaxiyaPlansScreenState extends ConsumerState<TaxiyaPlansScreen> {
               actionLabel: activeTier == SubscriptionTier.free
                   ? 'Plan actual'
                   : !TaxiyaSubscriptionService.hasPlatformApiKey
-                      ? 'Volver al Plan Gratuito (prueba)'
-                      : null,
+                  ? 'Volver al Plan Gratuito (prueba)'
+                  : null,
               loading: _loadingTier == SubscriptionTier.free,
-              onPressed: profile == null ||
+              onPressed:
+                  profile == null ||
                       activeTier == SubscriptionTier.free ||
                       TaxiyaSubscriptionService.hasPlatformApiKey
                   ? null
@@ -267,7 +268,8 @@ class _TaxiyaPlansScreenState extends ConsumerState<TaxiyaPlansScreen> {
                   ? 'Plan actual'
                   : 'Suscribirme a Premium',
               loading: _loadingTier == SubscriptionTier.premium,
-              onPressed: profile == null || activeTier == SubscriptionTier.premium
+              onPressed:
+                  profile == null || activeTier == SubscriptionTier.premium
                   ? null
                   : () => _selectPlan(profile, SubscriptionTier.premium),
             ),
@@ -331,8 +333,8 @@ class _PlanComparisonCard extends StatelessWidget {
           color: isCurrent
               ? semantic.success
               : isHighlighted
-                  ? scheme.primary
-                  : semantic.border,
+              ? scheme.primary
+              : semantic.border,
           width: isCurrent || isHighlighted ? 1.8 : 1,
         ),
       ),

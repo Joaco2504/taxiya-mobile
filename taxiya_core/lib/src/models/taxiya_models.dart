@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../utils/postgis_utils.dart';
 
 enum TaxiyaRole {
@@ -542,6 +544,106 @@ enum TripStatus {
   bool get isDriverAssigned => !isSearching && !isTerminal;
 }
 
+/// Evento individual en la línea de tiempo auditada `taxiya.trips.event_log`.
+class TripEventEntry {
+  const TripEventEntry({
+    required this.status,
+    required this.actor,
+    required this.timestamp,
+    this.offline = false,
+    this.note,
+  });
+
+  final String status;
+  final String actor;
+  final DateTime timestamp;
+  final bool offline;
+  final String? note;
+
+  TripEventEntry copyWith({
+    String? status,
+    String? actor,
+    DateTime? timestamp,
+    bool? offline,
+    String? note,
+  }) {
+    return TripEventEntry(
+      status: status ?? this.status,
+      actor: actor ?? this.actor,
+      timestamp: timestamp ?? this.timestamp,
+      offline: offline ?? this.offline,
+      note: note ?? this.note,
+    );
+  }
+
+  factory TripEventEntry.fromJson(Map<String, dynamic> json) {
+    final ts =
+        _parseDate(json['timestamp'] ?? json['at'] ?? json['ts']) ??
+        DateTime.now().toUtc();
+    return TripEventEntry(
+      status: (json['status'] ?? json['event'] ?? '').toString().trim(),
+      actor: (json['actor'] ?? 'system').toString().trim(),
+      timestamp: ts.toUtc(),
+      offline: json['offline'] == true,
+      note: json['note']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'status': status,
+    'actor': actor,
+    'timestamp': timestamp.toUtc().toIso8601String(),
+    if (offline) 'offline': true,
+    if (note != null && note!.trim().isNotEmpty) 'note': note!.trim(),
+  };
+
+  static List<TripEventEntry> parseList(dynamic raw) {
+    if (raw == null) return const <TripEventEntry>[];
+    List<dynamic>? list;
+    if (raw is List) {
+      list = raw;
+    } else if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) list = decoded;
+      } catch (_) {}
+    }
+    if (list == null) return const <TripEventEntry>[];
+    final items = <TripEventEntry>[];
+    for (final item in list) {
+      if (item is Map) {
+        final entry = TripEventEntry.fromJson(Map<String, dynamic>.from(item));
+        if (entry.status.isNotEmpty) items.add(entry);
+      }
+    }
+    items.sort(
+      (TripEventEntry a, TripEventEntry b) => a.timestamp.compareTo(b.timestamp),
+    );
+    return items;
+  }
+
+  /// Combina listas eliminando duplicados exactos y ordenando cronológicamente.
+  static List<TripEventEntry> mergeChronologicalLogs(
+    List<TripEventEntry> base,
+    List<TripEventEntry> incoming,
+  ) {
+    final seen = <String>{};
+    final merged = <TripEventEntry>[];
+    for (final entry in <TripEventEntry>[...base, ...incoming]) {
+      if (entry.status.trim().isEmpty) continue;
+      final key =
+          '${entry.status}|${entry.actor}|${entry.timestamp.toUtc().millisecondsSinceEpoch}';
+      if (seen.add(key)) {
+        merged.add(entry);
+      }
+    }
+    merged.sort(
+      (TripEventEntry a, TripEventEntry b) => a.timestamp.compareTo(b.timestamp),
+    );
+    return merged;
+  }
+}
+
 /// Registro de traslado en `taxiya.trips`.
 class Trip {
   const Trip({
@@ -563,6 +665,9 @@ class Trip {
     required this.startedAt,
     required this.completedAt,
     required this.createdAt,
+    this.arrivedAt,
+    this.updatedAt,
+    this.eventLog = const <TripEventEntry>[],
   });
 
   final String id;
@@ -583,6 +688,9 @@ class Trip {
   final DateTime? startedAt;
   final DateTime? completedAt;
   final DateTime? createdAt;
+  final DateTime? arrivedAt;
+  final DateTime? updatedAt;
+  final List<TripEventEntry> eventLog;
 
   /// Determina si el traslado ocurrió o inició dentro del Turno Nocturno (00:00 a 06:00).
   bool get isNightShiftTrip {
@@ -594,7 +702,7 @@ class Trip {
   /// El chat permite lectura y escritura durante el viaje y hasta 15 minutos después de finalizar o cancelar.
   bool get isChatWritable {
     if (!status.isTerminal) return true;
-    final ref = (completedAt ?? acceptedAt ?? createdAt)?.toLocal();
+    final ref = (completedAt ?? updatedAt ?? acceptedAt ?? createdAt)?.toLocal();
     if (ref == null) return false;
     return DateTime.now().difference(ref) <= const Duration(minutes: 15);
   }
@@ -602,7 +710,7 @@ class Trip {
   /// Tiempo restante (en minutos enteros hacia arriba) para que cierre el chat post-viaje.
   int get remainingChatMinutes {
     if (!status.isTerminal) return 15;
-    final ref = (completedAt ?? acceptedAt ?? createdAt)?.toLocal();
+    final ref = (completedAt ?? updatedAt ?? acceptedAt ?? createdAt)?.toLocal();
     if (ref == null) return 0;
     final left = const Duration(minutes: 15) - DateTime.now().difference(ref);
     if (left.isNegative || left.inSeconds == 0) return 0;
@@ -644,6 +752,9 @@ class Trip {
       startedAt: _parseDate(json['started_at']),
       completedAt: _parseDate(json['completed_at']),
       createdAt: _parseDate(json['created_at']),
+      arrivedAt: _parseDate(json['arrived_at']),
+      updatedAt: _parseDate(json['updated_at']),
+      eventLog: TripEventEntry.parseList(json['event_log']),
     );
   }
 
@@ -670,6 +781,9 @@ class Trip {
     'started_at': startedAt?.toIso8601String(),
     'completed_at': completedAt?.toIso8601String(),
     'created_at': createdAt?.toIso8601String(),
+    'arrived_at': arrivedAt?.toIso8601String(),
+    'updated_at': updatedAt?.toIso8601String(),
+    'event_log': eventLog.map((e) => e.toJson()).toList(),
   };
 
   /// Identificadores de choferes favoritos priorizados 10 s antes cuando un pasajero Premium solicita el viaje.
@@ -684,8 +798,11 @@ class Trip {
     bool clearCancelReason = false,
     String? cancelledBy,
     DateTime? acceptedAt,
+    DateTime? arrivedAt,
     DateTime? startedAt,
     DateTime? completedAt,
+    DateTime? updatedAt,
+    List<TripEventEntry>? eventLog,
   }) {
     return Trip(
       id: id,
@@ -700,13 +817,17 @@ class Trip {
       isRoundTrip: isRoundTrip,
       waitMinutes: waitMinutes,
       scheduledFor: scheduledFor,
-      cancelReason:
-          clearCancelReason ? null : (cancelReason ?? this.cancelReason),
+      cancelReason: clearCancelReason
+          ? null
+          : (cancelReason ?? this.cancelReason),
       cancelledBy: cancelledBy ?? this.cancelledBy,
       acceptedAt: acceptedAt ?? this.acceptedAt,
       startedAt: startedAt ?? this.startedAt,
       completedAt: completedAt ?? this.completedAt,
       createdAt: createdAt,
+      arrivedAt: arrivedAt ?? this.arrivedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      eventLog: eventLog ?? this.eventLog,
     );
   }
 }
@@ -903,7 +1024,8 @@ enum DriverBadgeCode {
     filePrefix: 'puntual',
     labelAr: 'Conductor Puntual',
     unitAr: 'viajes puntuales',
-    descriptionAr: 'Viajes completados sin demoras ni cancelaciones al llegar al origen.',
+    descriptionAr:
+        'Viajes completados sin demoras ni cancelaciones al llegar al origen.',
     defaultThresholds: <int>[5, 15, 35, 70, 120, 200],
   ),
   localFav(
@@ -919,7 +1041,8 @@ enum DriverBadgeCode {
     filePrefix: 'impecable',
     labelAr: 'Servicio Impecable',
     unitAr: 'viajes sin cancelar',
-    descriptionAr: 'Racha de viajes completados sin cancelar desde tu cuenta de chofer.',
+    descriptionAr:
+        'Racha de viajes completados sin cancelar desde tu cuenta de chofer.',
     defaultThresholds: <int>[5, 15, 30, 60, 100, 180],
   ),
   nightShift(
@@ -1010,7 +1133,8 @@ class BadgeConfig {
 
   int? nextThresholdFor(BadgeLevel current) {
     if (current.level >= 6) return null;
-    final nextIdx = current.level; // 0 -> índice 0 (Madera), ..., 5 -> índice 5 (Obsidiana)
+    final nextIdx =
+        current.level; // 0 -> índice 0 (Madera), ..., 5 -> índice 5 (Obsidiana)
     return nextIdx < thresholds.length
         ? thresholds[nextIdx]
         : badgeCode.defaultThresholds[nextIdx];
@@ -1100,9 +1224,8 @@ class DriverBadge {
 
   String get displayLabel => badgeCode?.labelAr ?? rawCode;
 
-  String get fullLabelAr => level.isEarned
-      ? '$displayLabel · Nivel ${level.labelAr}'
-      : displayLabel;
+  String get fullLabelAr =>
+      level.isEarned ? '$displayLabel · Nivel ${level.labelAr}' : displayLabel;
 
   String? get assetPath =>
       badgeCode != null && level.isEarned ? badgeCode!.assetPath(level) : null;
@@ -1309,10 +1432,9 @@ class DriverPublicSummary {
 
   bool get hasGoldCardReward => hasHighlightedBorder;
 
-  String get displayName =>
-      (fullName != null && fullName!.trim().isNotEmpty)
-          ? fullName!.trim()
-          : 'Chofer habilitado';
+  String get displayName => (fullName != null && fullName!.trim().isNotEmpty)
+      ? fullName!.trim()
+      : 'Chofer habilitado';
 
   String get vehicleDescription {
     final parts = <String>[
@@ -1392,16 +1514,19 @@ class DriverStatsSnapshot {
     return best;
   }
 
-  int get maxPriorityAdvantageSeconds => highestBadgeLevel.priorityAdvantageSeconds;
+  int get maxPriorityAdvantageSeconds =>
+      highestBadgeLevel.priorityAdvantageSeconds;
 
   /// Espera aplicada frente a choferes de nivel máximo (+8 s = 0 s, +5 s = 3 s, +2 s = 6 s, Nivel 0 = 8 s).
-  int get orderHoldDelaySeconds => (8 - maxPriorityAdvantageSeconds).clamp(0, 8);
+  int get orderHoldDelaySeconds =>
+      (8 - maxPriorityAdvantageSeconds).clamp(0, 8);
 
   bool get hasOrderPriorityReward => maxPriorityAdvantageSeconds > 0;
 
   bool get hasGoldBorderReward => highestBadgeLevel.grantsPassengerCardBorder;
 
-  bool get hasZoneStatsReward => highestBadgeLevel.grantsPremiumZoneStatsFor15Days;
+  bool get hasZoneStatsReward =>
+      highestBadgeLevel.grantsPremiumZoneStatsFor15Days;
 }
 
 /// Calcula métricas y progreso de metas locales a partir del historial de viajes, votos y configuración.
@@ -1470,7 +1595,9 @@ abstract final class DriverStatsCalculator {
     }
 
     final totalCompleted = completedAll.length;
-    final totalNightTrips = completedAll.where((t) => t.isNightShiftTrip).length;
+    final totalNightTrips = completedAll
+        .where((t) => t.isNightShiftTrip)
+        .length;
     final positiveRatingsCount = ratings.where((r) => r.stars >= 4).length;
 
     // Viajes puntuales: aceptados y completados (o tiempo hasta inicio <= 12 min si hay timestamps).
@@ -1513,8 +1640,7 @@ abstract final class DriverStatsCalculator {
       averageRating: avgRating,
       weeklyCompletedTrips: inWeek.length,
       weeklyNightTrips: inWeek.where((t) => t.isNightShiftTrip).length,
-      evaluatedTripsCount:
-          ratings.isNotEmpty ? ratings.length : totalCompleted,
+      evaluatedTripsCount: ratings.isNotEmpty ? ratings.length : totalCompleted,
       positiveRatingsCount: positiveRatingsCount,
       noCancelStreak: streak,
       badgeProgress: badgeProgress,
@@ -1525,7 +1651,11 @@ abstract final class DriverStatsCalculator {
       _startOfPeriod(current, period);
 
   static DateTime _startOfPeriod(DateTime current, StatsPeriod period) {
-    final dayStart = DateTime(current.year, current.month, dayStartValue(current));
+    final dayStart = DateTime(
+      current.year,
+      current.month,
+      dayStartValue(current),
+    );
     switch (period) {
       case StatsPeriod.day:
         return dayStart;
@@ -1571,105 +1701,6 @@ abstract final class TaxiyaTripPriorityUtils {
     return cancelReason != null &&
         cancelReason.trim().isNotEmpty &&
         !cancelReason.startsWith(favoritePrefix);
-  }
-}
-
-/// Banner de comercio local administrado desde el panel web (`taxiya.ad_banners`).
-class AdBanner {
-  const AdBanner({
-    required this.id,
-    required this.localityId,
-    required this.businessName,
-    required this.imageUrl,
-    required this.actionType,
-    required this.actionTarget,
-    required this.startDate,
-    required this.endDate,
-    required this.isPaid,
-    required this.isActive,
-    required this.clicksCount,
-    this.createdAt,
-  });
-
-  final String id;
-  final String localityId;
-  final String businessName;
-  final String imageUrl;
-  final String actionType;
-  final String actionTarget;
-  final DateTime? startDate;
-  final DateTime? endDate;
-  final bool isPaid;
-  final bool isActive;
-  final int clicksCount;
-  final DateTime? createdAt;
-
-  bool get isWhatsAppAction => actionType.toLowerCase() == 'whatsapp';
-
-  bool isCurrentlyRunning([DateTime? now]) {
-    if (!isActive || !isPaid) return false;
-    final ref = (now ?? DateTime.now()).toLocal();
-    final today = DateTime(ref.year, ref.month, ref.day);
-    if (startDate != null) {
-      final startLocal = startDate!.toLocal();
-      final startDay = DateTime(startLocal.year, startLocal.month, startLocal.day);
-      if (today.isBefore(startDay)) return false;
-    }
-    if (endDate != null) {
-      final endLocal = endDate!.toLocal();
-      final endDay = DateTime(endLocal.year, endLocal.month, endLocal.day);
-      if (today.isAfter(endDay)) return false;
-    }
-    return true;
-  }
-
-  factory AdBanner.fromJson(Map<String, dynamic> json) {
-    return AdBanner(
-      id: json['id'] as String,
-      localityId: (json['locality_id'] as String?) ?? '',
-      businessName: (json['business_name'] as String?) ?? 'Comercio local',
-      imageUrl: (json['image_url'] as String?) ?? '',
-      actionType: (json['action_type'] as String?) ?? 'web',
-      actionTarget: (json['action_target'] as String?) ?? '',
-      startDate: _parseDate(json['start_date']),
-      endDate: _parseDate(json['end_date']),
-      isPaid: (json['is_paid'] as bool?) ?? false,
-      isActive: (json['is_active'] as bool?) ?? false,
-      clicksCount: (json['clicks_count'] as num?)?.toInt() ?? 0,
-      createdAt: _parseDate(json['created_at']),
-    );
-  }
-
-  Map<String, dynamic> toCacheJson() => <String, dynamic>{
-    'id': id,
-    'locality_id': localityId,
-    'business_name': businessName,
-    'image_url': imageUrl,
-    'action_type': actionType,
-    'action_target': actionTarget,
-    'start_date': startDate?.toIso8601String(),
-    'end_date': endDate?.toIso8601String(),
-    'is_paid': isPaid,
-    'is_active': isActive,
-    'clicks_count': clicksCount,
-    'created_at': createdAt?.toIso8601String(),
-  };
-
-  AdBanner copyWith({int? clicksCount}) {
-    return AdBanner(
-      id: id,
-      localityId: localityId,
-      businessName: businessName,
-      imageUrl: imageUrl,
-      actionType: actionType,
-      actionTarget: actionTarget,
-      startDate: startDate,
-      endDate: endDate,
-      isPaid: isPaid,
-      isActive: isActive,
-      clicksCount: clicksCount ?? this.clicksCount,
-      createdAt: createdAt,
-    );
   }
 }
 
@@ -1806,7 +1837,9 @@ class DriverHeatAnalytics {
           trip.originAddress!.trim().isNotEmpty) {
         final rawAddress = trip.originAddress!.trim();
         final commaIdx = rawAddress.indexOf(',');
-        label = commaIdx > 2 ? rawAddress.substring(0, commaIdx).trim() : rawAddress;
+        label = commaIdx > 2
+            ? rawAddress.substring(0, commaIdx).trim()
+            : rawAddress;
       }
 
       zoneCounts[label] = (zoneCounts[label] ?? 0) + 1;
@@ -1851,8 +1884,7 @@ class DriverHeatAnalytics {
         label: slotLabels[entry.key] ?? '${entry.key}:00',
         tripCount: entry.value,
       );
-    }).toList()
-      ..sort((a, b) => b.tripCount.compareTo(a.tripCount));
+    }).toList()..sort((a, b) => b.tripCount.compareTo(a.tripCount));
 
     return DriverHeatAnalytics(
       totalAnalyzedTrips: validTrips.length,

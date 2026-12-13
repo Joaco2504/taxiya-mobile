@@ -90,16 +90,10 @@ final themeModeProvider = NotifierProvider<TaxiyaThemeModeNotifier, ThemeMode>(
 );
 
 /// Servicio de suscripciones RevenueCat + respaldo Sandbox.
-final subscriptionServiceProvider = Provider<TaxiyaSubscriptionService>((Ref ref) {
-  return const TaxiyaSubscriptionService();
-});
-
-/// Banners locales pagos y vigentes para la localidad del usuario.
-final activeAdBannersProvider = FutureProvider.family<List<AdBanner>, String>((
+final subscriptionServiceProvider = Provider<TaxiyaSubscriptionService>((
   Ref ref,
-  String localityId,
 ) {
-  return ref.watch(taxiyaRepositoryProvider).fetchActiveAdBanners(localityId);
+  return const TaxiyaSubscriptionService();
 });
 
 /// Taxistas favoritos guardados por un pasajero Premium.

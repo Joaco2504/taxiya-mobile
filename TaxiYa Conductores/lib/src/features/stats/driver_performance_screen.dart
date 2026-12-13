@@ -180,171 +180,178 @@ class _DriverPerformanceScreenState
                   ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                SegmentedButton<StatsPeriod>(
-                  segments: StatsPeriod.values
-                      .map(
-                        (StatsPeriod p) => ButtonSegment<StatsPeriod>(
-                          value: p,
-                          label: Text(p.labelAr),
-                        ),
-                      )
-                      .toList(),
-                  selected: <StatsPeriod>{_period},
-                  onSelectionChanged: (Set<StatsPeriod> sel) {
-                    setState(() => _period = sel.first);
-                  },
-                ),
-                const SizedBox(height: 14),
-                GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 1.48,
-                  children: [
-                    _KpiTile(
-                      label: 'Viajes completados',
-                      value: '${stats.completedTrips}',
-                      icon: Icons.check_circle_outline_rounded,
-                      accent: colors.success,
-                    ),
-                    _KpiTile(
-                      label: 'Horas conectado',
-                      value: '${stats.onlineHours.toStringAsFixed(1)} h',
-                      icon: Icons.timer_outlined,
-                      accent: scheme.secondary,
-                    ),
-                    _KpiTile(
-                      label: 'Calificación',
-                      value: stats.averageRating != null
-                          ? stats.averageRating!.toStringAsFixed(1)
-                          : 'Sin votos',
-                      icon: Icons.star_rounded,
-                      accent: scheme.primary,
-                    ),
-                    _KpiTile(
-                      label:
-                          'Turno Nocturno (${TaxiyaDateUtils.nightShiftRangeLabel(context)})',
-                      value: '${stats.nightShiftTrips}',
-                      icon: Icons.nightlight_round,
-                      accent: scheme.secondary,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'Recompensas activas (${effectiveHighest.labelAr})',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      children: [
-                        _RewardRow(
-                          title:
-                              'Niveles 1-2 (Madera / Cobre): insignia visible y +2 s de prioridad',
-                          active: effectiveHighest.level >= 1,
-                        ),
-                        const Divider(height: 16),
-                        _RewardRow(
-                          title:
-                              'Niveles 3-4 (Plata / Oro): borde en tarjeta del pasajero y +5 s de prioridad',
-                          active: effectiveHighest.level >= 3,
-                        ),
-                        const Divider(height: 16),
-                        _RewardRow(
-                          title:
-                              'Niveles 5-6 (Diamante / Obsidiana): borde especial, +8 s de prioridad y estadísticas Premium por 15 días',
-                          active: effectiveHighest.level >= 5,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (effectiveHighest.grantsPremiumZoneStatsFor15Days &&
-                    topZones.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Estadísticas avanzadas por zona (desbloqueo 15 días)',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          ...topZones.take(5).map((e) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      e.key,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${e.value} viajes',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                      SegmentedButton<StatsPeriod>(
+                        segments: StatsPeriod.values
+                            .map(
+                              (StatsPeriod p) => ButtonSegment<StatsPeriod>(
+                                value: p,
+                                label: Text(p.labelAr),
                               ),
-                            );
-                          }),
+                            )
+                            .toList(),
+                        selected: <StatsPeriod>{_period},
+                        onSelectionChanged: (Set<StatsPeriod> sel) {
+                          setState(() => _period = sel.first);
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      GridView.count(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 1.48,
+                        children: [
+                          _KpiTile(
+                            label: 'Viajes completados',
+                            value: '${stats.completedTrips}',
+                            icon: Icons.check_circle_outline_rounded,
+                            accent: colors.success,
+                          ),
+                          _KpiTile(
+                            label: 'Horas conectado',
+                            value: '${stats.onlineHours.toStringAsFixed(1)} h',
+                            icon: Icons.timer_outlined,
+                            accent: scheme.secondary,
+                          ),
+                          _KpiTile(
+                            label: 'Calificación',
+                            value: stats.averageRating != null
+                                ? stats.averageRating!.toStringAsFixed(1)
+                                : 'Sin votos',
+                            icon: Icons.star_rounded,
+                            accent: scheme.primary,
+                          ),
+                          _KpiTile(
+                            label:
+                                'Turno Nocturno (${TaxiyaDateUtils.nightShiftRangeLabel(context)})',
+                            value: '${stats.nightShiftTrips}',
+                            icon: Icons.nightlight_round,
+                            accent: scheme.secondary,
+                          ),
                         ],
                       ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Text(
-                  'Tus 5 categorías de insignias (6 niveles)',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Arrancás en Nivel 0 y evolucionás de Madera a Obsidiana en cada categoría.',
-                  style: TextStyle(fontSize: 12.5, color: colors.textSecondary),
-                ),
-                const SizedBox(height: 10),
-                ...DriverBadgeCode.values.map((DriverBadgeCode code) {
-                  final progress = stats.badgeProgress[code]!;
-                  final dbLevel = dbLevelByCode[code] ?? BadgeLevel.none;
-                  final currentLevel =
-                      dbLevel.level > progress.currentLevel.level
-                      ? dbLevel
-                      : progress.currentLevel;
-                  final accent = Color(
-                    (currentLevel.isEarned ? currentLevel : BadgeLevel.madera)
-                        .colorHex,
-                  );
+                      const SizedBox(height: 18),
+                      Text(
+                        'Recompensas activas (${effectiveHighest.labelAr})',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            children: [
+                              _RewardRow(
+                                title:
+                                    'Niveles 1-2 (Madera / Cobre): insignia visible y +2 s de prioridad',
+                                active: effectiveHighest.level >= 1,
+                              ),
+                              const Divider(height: 16),
+                              _RewardRow(
+                                title:
+                                    'Niveles 3-4 (Plata / Oro): borde en tarjeta del pasajero y +5 s de prioridad',
+                                active: effectiveHighest.level >= 3,
+                              ),
+                              const Divider(height: 16),
+                              _RewardRow(
+                                title:
+                                    'Niveles 5-6 (Diamante / Obsidiana): borde especial, +8 s de prioridad y estadísticas Premium por 15 días',
+                                active: effectiveHighest.level >= 5,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (effectiveHighest.grantsPremiumZoneStatsFor15Days &&
+                          topZones.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Card(
+                          margin: EdgeInsets.zero,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Estadísticas avanzadas por zona (desbloqueo 15 días)',
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                ...topZones.take(5).map((e) {
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            e.key,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${e.value} viajes',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      Text(
+                        'Tus 5 categorías de insignias (6 niveles)',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Arrancás en Nivel 0 y evolucionás de Madera a Obsidiana en cada categoría.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ...DriverBadgeCode.values.map((DriverBadgeCode code) {
+                        final progress = stats.badgeProgress[code]!;
+                        final dbLevel = dbLevelByCode[code] ?? BadgeLevel.none;
+                        final currentLevel =
+                            dbLevel.level > progress.currentLevel.level
+                            ? dbLevel
+                            : progress.currentLevel;
+                        final accent = Color(
+                          (currentLevel.isEarned
+                                  ? currentLevel
+                                  : BadgeLevel.madera)
+                              .colorHex,
+                        );
 
-                  return _BadgeCategoryCard(
-                    code: code,
-                    progress: progress,
-                    effectiveLevel: currentLevel,
-                    accent: accent,
-                  );
-                }),
-              ],
-            ),
+                        return _BadgeCategoryCard(
+                          code: code,
+                          progress: progress,
+                          effectiveLevel: currentLevel,
+                          accent: accent,
+                        );
+                      }),
+                    ],
+                  ),
                   _DriverHeatZonesTab(
                     localityId: widget.profile.localityId ?? '',
                     unlocked:
@@ -412,7 +419,10 @@ class _DriverHeatZonesTab extends ConsumerWidget {
                   Text(
                     r'Descubrí en qué barrios, plazas y horarios hay más pedidos en tu localidad. Se desbloquea con Plan Premium ($ 3 USD/mes) o alcanzando Nivel 5 Diamante.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13.5, color: colors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: colors.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
@@ -578,7 +588,9 @@ class _DriverHeatZonesTab extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
-                  children: analytics.peakHours.map((DriverHeatHourBucket slot) {
+                  children: analytics.peakHours.map((
+                    DriverHeatHourBucket slot,
+                  ) {
                     final maxSlot = analytics.peakHours.isEmpty
                         ? 1
                         : analytics.peakHours
@@ -776,8 +788,9 @@ class _BadgeCategoryCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10.5,
-                          fontWeight:
-                              unlocked ? FontWeight.w800 : FontWeight.w500,
+                          fontWeight: unlocked
+                              ? FontWeight.w800
+                              : FontWeight.w500,
                           color: unlocked
                               ? Color(tierLevel.colorHex)
                               : colors.textSecondary,

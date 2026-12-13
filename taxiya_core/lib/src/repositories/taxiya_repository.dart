@@ -62,10 +62,16 @@ class TaxiyaRepository {
   TaxiyaRepository({
     required this.client,
     required this.cache,
+    @visibleForTesting this.rpcCaller,
   });
 
   final SupabaseClient client;
   final HiveCacheService cache;
+
+  @visibleForTesting
+  final Future<dynamic> Function(String fnName, Map<String, dynamic> params)?
+  rpcCaller;
+
   final Map<String, DriverPublicMeta> _driverMetaCache = {};
 
   SupabaseClient get _client => client;
@@ -295,7 +301,8 @@ class TaxiyaRepository {
     final payload = <String, dynamic>{
       'is_online': isOnline,
       'updated_at': nowIso,
-      if (location != null) 'current_location': toPostGisEwkt(location.lat, location.lng),
+      if (location != null)
+        'current_location': toPostGisEwkt(location.lat, location.lng),
       if (location != null) 'last_location_at': nowIso,
     };
     await _client.from('driver_details').update(payload).eq('user_id', userId);
@@ -313,6 +320,7 @@ class TaxiyaRepository {
     required String userId,
     required GeoPoint point,
   }) async {
+    await _cache.saveLastKnownGps(point);
     final nowIso = DateTime.now().toUtc().toIso8601String();
     try {
       await _client
@@ -393,7 +401,9 @@ class TaxiyaRepository {
   }
 
   Future<void> _ensureDriverMetaLoaded(Iterable<String> userIds) async {
-    final missing = userIds.where((id) => !_driverMetaCache.containsKey(id)).toList();
+    final missing = userIds
+        .where((id) => !_driverMetaCache.containsKey(id))
+        .toList();
     if (missing.isEmpty) return;
     try {
       final rows = await _client
@@ -432,9 +442,11 @@ class TaxiyaRepository {
           .order('name', ascending: true);
       final items = (rows as List<dynamic>)
           .map((e) => Landmark.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((l) =>
-              (l.isPublic && l.status == 'approved') ||
-              (userId != null && !l.isPublic && l.createdBy == userId))
+          .where(
+            (l) =>
+                (l.isPublic && l.status == 'approved') ||
+                (userId != null && !l.isPublic && l.createdBy == userId),
+          )
           .toList();
       await _cache.saveLandmarks(localityId, items);
       return items;
@@ -546,8 +558,17 @@ class TaxiyaRepository {
     DateTime? scheduledFor,
     List<String> preferredDriverIds = const <String>[],
   }) async {
-    final preferredTag =
-        TaxiyaTripPriorityUtils.encodePreferredDrivers(preferredDriverIds);
+    final preferredTag = TaxiyaTripPriorityUtils.encodePreferredDrivers(
+      preferredDriverIds,
+    );
+    final nowUtc = DateTime.now().toUtc();
+    final nowIso = nowUtc.toIso8601String();
+    final initialEvent = TripEventEntry(
+      status: TripStatus.searching.dbValue,
+      actor: 'passenger',
+      timestamp: nowUtc,
+      note: preferredTag != null ? 'preferred_drivers' : null,
+    );
     final payload = <String, dynamic>{
       'passenger_id': passengerId,
       'locality_id': localityId,
@@ -563,6 +584,8 @@ class TaxiyaRepository {
       if (scheduledFor != null)
         'scheduled_for': scheduledFor.toUtc().toIso8601String(),
       'cancel_reason': ?preferredTag,
+      'updated_at': nowIso,
+      'event_log': <Map<String, dynamic>>[initialEvent.toJson()],
     };
     final row = await _client.from('trips').insert(payload).select().single();
     final trip = Trip.fromJson(Map<String, dynamic>.from(row));
@@ -577,7 +600,9 @@ class TaxiyaRepository {
     GeoPoint? currentOriginPoint,
   }) async {
     final originPoint =
-        currentOriginPoint ?? previousTrip.destPoint ?? previousTrip.originPoint;
+        currentOriginPoint ??
+        previousTrip.destPoint ??
+        previousTrip.originPoint;
     if (originPoint == null) {
       throw StateError('Falta la ubicación de salida para pedir el regreso.');
     }
@@ -704,44 +729,102 @@ class TaxiyaRepository {
         });
   }
 
-  /// Toma atómicamente un viaje libre (`status = searching` y `driver_id IS NULL`).
-  /// Retorna `null` si otro chofer lo aceptó antes.
+  @visibleForTesting
+  static Trip? parseClaimTripResponse(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is List) {
+      if (raw.isEmpty) return null;
+      final first = raw.first;
+      if (first is Map) {
+        return Trip.fromJson(Map<String, dynamic>.from(first));
+      }
+      return null;
+    }
+    if (raw is Map) {
+      final map = Map<String, dynamic>.from(raw);
+      if (map['id'] == null) return null;
+      return Trip.fromJson(map);
+    }
+    return null;
+  }
+
+  /// Toma atómicamente un viaje libre mediante la RPC `taxiya.claim_trip(p_trip_id, p_driver_id)`.
+  /// Retorna `null` si otro chofer lo tomó milisegundos antes.
   Future<Trip?> acceptTripAtomically({
     required String tripId,
     required String driverId,
   }) async {
-    final nowIso = DateTime.now().toUtc().toIso8601String();
-    final row = await _client
-        .from('trips')
-        .update(<String, dynamic>{
-          'driver_id': driverId,
-          'status': TripStatus.accepted.dbValue,
-          'accepted_at': nowIso,
-          'cancel_reason': null,
-        })
-        .eq('id', tripId)
-        .eq('status', TripStatus.searching.dbValue)
-        .isFilter('driver_id', null)
-        .select()
-        .maybeSingle();
-    if (row == null) return null;
-    final trip = Trip.fromJson(Map<String, dynamic>.from(row));
+    final params = <String, dynamic>{
+      'p_trip_id': tripId,
+      'p_driver_id': driverId,
+    };
+    final dynamic raw = rpcCaller != null
+        ? await rpcCaller!('claim_trip', params)
+        : await _client.rpc<dynamic>('claim_trip', params: params);
+    final trip = parseClaimTripResponse(raw);
+    if (trip == null) return null;
     await _cache.saveActiveTrip(trip);
     return trip;
   }
 
-  /// Actualiza el estado del viaje enviando únicamente columnas existentes en `taxiya.trips`.
-  /// Si falla por falta de 4G y `queueOffline == true`, guarda la transición en Hive.
+  @visibleForTesting
+  static List<Map<String, dynamic>> sortMutationsChronologically(
+    List<Map<String, dynamic>> queue,
+  ) {
+    final indexed = queue.asMap().entries.toList();
+    DateTime parseEntryTs(Map<String, dynamic> entry) {
+      final event = entry['event'];
+      if (event is Map) {
+        final rawTs = event['timestamp']?.toString();
+        final parsed = rawTs != null ? DateTime.tryParse(rawTs) : null;
+        if (parsed != null) return parsed.toUtc();
+      }
+      final rawCreated = entry['created_at']?.toString();
+      final fallback = rawCreated != null ? DateTime.tryParse(rawCreated) : null;
+      if (fallback != null) return fallback.toUtc();
+      final payload = entry['payload'];
+      if (payload is Map) {
+        final upd = payload['updated_at']?.toString();
+        final parsedUpd = upd != null ? DateTime.tryParse(upd) : null;
+        if (parsedUpd != null) return parsedUpd.toUtc();
+      }
+      return DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    }
+
+    indexed.sort((a, b) {
+      final cmp = parseEntryTs(a.value).compareTo(parseEntryTs(b.value));
+      return cmp != 0 ? cmp : a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => Map<String, dynamic>.from(e.value)).toList();
+  }
+
+  /// Actualiza el estado del viaje enviando timestamps (`updated_at`, `arrived_at`,
+  /// `started_at`, `completed_at`) y el historial cronológico `event_log`.
+  /// Si falla por falta de 4G y `queueOffline == true`, guarda evento y mutación en Hive.
   Future<bool> updateTripStatus({
     required String tripId,
     required TripStatus nextStatus,
+    String actor = 'driver',
+    String? note,
     String? cancelReason,
     String? cancelledBy,
+    List<TripEventEntry>? knownEventLog,
     bool queueOffline = true,
   }) async {
-    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nowUtc = DateTime.now().toUtc();
+    final nowIso = nowUtc.toIso8601String();
+    final eventEntry = TripEventEntry(
+      status: nextStatus.dbValue,
+      actor: actor,
+      timestamp: nowUtc,
+      offline: false,
+      note: note ?? cancelReason,
+    );
+
     final payload = <String, dynamic>{
       'status': nextStatus.dbValue,
+      'updated_at': nowIso,
+      if (nextStatus == TripStatus.inDoor) 'arrived_at': nowIso,
       if (nextStatus == TripStatus.inProgress) 'started_at': nowIso,
       if (nextStatus == TripStatus.completed) 'completed_at': nowIso,
       if (cancelReason != null)
@@ -750,40 +833,150 @@ class TaxiyaRepository {
         'cancel_reason': null,
       'cancelled_by': ?cancelledBy,
     };
+
+    final cachedActive = _cache.loadActiveTrip();
+    final baseLog =
+        knownEventLog ??
+        (cachedActive != null && cachedActive.id == tripId
+            ? cachedActive.eventLog
+            : const <TripEventEntry>[]);
+
     try {
-      await _client.from('trips').update(payload).eq('id', tripId);
+      List<TripEventEntry> serverLog = baseLog;
+      try {
+        final existingRow = await _client
+            .from('trips')
+            .select('event_log')
+            .eq('id', tripId)
+            .maybeSingle();
+        if (existingRow != null) {
+          serverLog = TripEventEntry.mergeChronologicalLogs(
+            baseLog,
+            TripEventEntry.parseList(existingRow['event_log']),
+          );
+        }
+      } catch (_) {
+        // Si falla la lectura previa, continúa con el historial local acumulado.
+      }
+
+      final merged = TripEventEntry.mergeChronologicalLogs(
+        serverLog,
+        <TripEventEntry>[eventEntry],
+      );
+      payload['event_log'] = merged.map((e) => e.toJson()).toList();
+
+      final updatedRow = await _client
+          .from('trips')
+          .update(payload)
+          .eq('id', tripId)
+          .select()
+          .maybeSingle();
       if (nextStatus.isTerminal) {
         await _cache.saveActiveTrip(null);
+      } else if (updatedRow != null) {
+        await _cache.saveActiveTrip(
+          Trip.fromJson(Map<String, dynamic>.from(updatedRow)),
+        );
       }
       return true;
     } catch (_) {
       if (!queueOffline) rethrow;
+      final offlineEvent = eventEntry.copyWith(offline: true);
+      if (cachedActive != null && cachedActive.id == tripId) {
+        final nextLog = TripEventEntry.mergeChronologicalLogs(
+          cachedActive.eventLog,
+          <TripEventEntry>[offlineEvent],
+        );
+        if (nextStatus.isTerminal) {
+          await _cache.saveActiveTrip(null);
+        } else {
+          await _cache.saveActiveTrip(
+            cachedActive.copyWith(
+              status: nextStatus,
+              updatedAt: nowUtc,
+              arrivedAt: nextStatus == TripStatus.inDoor
+                  ? nowUtc
+                  : cachedActive.arrivedAt,
+              startedAt: nextStatus == TripStatus.inProgress
+                  ? nowUtc
+                  : cachedActive.startedAt,
+              completedAt: nextStatus == TripStatus.completed
+                  ? nowUtc
+                  : cachedActive.completedAt,
+              eventLog: nextLog,
+            ),
+          );
+        }
+      }
       await _cache.enqueueTripMutation(<String, dynamic>{
         'trip_id': tripId,
+        'created_at': nowIso,
         'payload': payload,
+        'event': offlineEvent.toJson(),
       });
       return false;
     }
   }
 
-  /// Reintenta sincronizar actualizaciones de viajes encoladas durante cortes de señal.
+  /// Sincroniza en orden cronológico todos los cambios y eventos acumulados en Hive sin señal 4G.
   Future<int> flushPendingTripMutations() async {
-    final queue = _cache.loadPendingTripMutations();
-    if (queue.isEmpty) return 0;
+    final rawQueue = _cache.loadPendingTripMutations();
+    if (rawQueue.isEmpty) return 0;
+
+    final queue = sortMutationsChronologically(rawQueue);
     final remaining = <Map<String, dynamic>>[];
+    final cachedLogsByTrip = <String, List<TripEventEntry>>{};
+    final failedTripIds = <String>{};
     var syncedCount = 0;
 
     for (final entry in queue) {
       final tripId = entry['trip_id'] as String?;
-      final payload = entry['payload'];
-      if (tripId == null || payload is! Map) continue;
+      final rawPayload = entry['payload'];
+      if (tripId == null || rawPayload is! Map) continue;
+
+      if (failedTripIds.contains(tripId)) {
+        remaining.add(entry);
+        continue;
+      }
+
+      final payload = Map<String, dynamic>.from(rawPayload);
+      payload['updated_at'] ??=
+          (entry['created_at'] as String?) ??
+          DateTime.now().toUtc().toIso8601String();
+
       try {
-        await _client
-            .from('trips')
-            .update(Map<String, dynamic>.from(payload))
-            .eq('id', tripId);
+        var currentLog = cachedLogsByTrip[tripId];
+        if (currentLog == null) {
+          final existingRow = await _client
+              .from('trips')
+              .select('event_log')
+              .eq('id', tripId)
+              .maybeSingle();
+          currentLog = existingRow != null
+              ? TripEventEntry.parseList(existingRow['event_log'])
+              : <TripEventEntry>[];
+          cachedLogsByTrip[tripId] = currentLog;
+        }
+
+        final rawEvent = entry['event'];
+        if (rawEvent is Map) {
+          final offlineEvent = TripEventEntry.fromJson(
+            Map<String, dynamic>.from(rawEvent),
+          );
+          currentLog = TripEventEntry.mergeChronologicalLogs(
+            currentLog,
+            <TripEventEntry>[offlineEvent],
+          );
+          cachedLogsByTrip[tripId] = currentLog;
+          payload['event_log'] = currentLog.map((e) => e.toJson()).toList();
+        } else if (currentLog.isNotEmpty) {
+          payload['event_log'] = currentLog.map((e) => e.toJson()).toList();
+        }
+
+        await _client.from('trips').update(payload).eq('id', tripId);
         syncedCount++;
       } catch (_) {
+        failedTripIds.add(tripId);
         remaining.add(entry);
       }
     }
@@ -792,20 +985,45 @@ class TaxiyaRepository {
     return syncedCount;
   }
 
-  /// Libera automáticamente un viaje tras 4 minutos sin acercamiento del chofer.
+  /// Libera automáticamente un viaje tras 4 minutos sin acercamiento real con conexión activa.
   Future<void> releaseTripToSearching({
     required String tripId,
     required String driverId,
     required String reason,
   }) async {
+    final nowUtc = DateTime.now().toUtc();
+    final nowIso = nowUtc.toIso8601String();
+    List<TripEventEntry> nextLog = <TripEventEntry>[];
+    try {
+      final existing = await _client
+          .from('trips')
+          .select('event_log')
+          .eq('id', tripId)
+          .maybeSingle();
+      if (existing != null) {
+        nextLog = TripEventEntry.parseList(existing['event_log']);
+      }
+    } catch (_) {}
+    nextLog = TripEventEntry.mergeChronologicalLogs(nextLog, <TripEventEntry>[
+      TripEventEntry(
+        status: 'released_to_searching',
+        actor: 'system',
+        timestamp: nowUtc,
+        note: reason,
+      ),
+    ]);
+
     await _client
         .from('trips')
         .update(<String, dynamic>{
           'status': TripStatus.searching.dbValue,
           'driver_id': null,
           'accepted_at': null,
+          'arrived_at': null,
+          'updated_at': nowIso,
           'cancel_reason': reason,
           'cancelled_by': driverId,
+          'event_log': nextLog.map((e) => e.toJson()).toList(),
         })
         .eq('id', tripId)
         .eq('driver_id', driverId);
@@ -834,10 +1052,10 @@ class TaxiyaRepository {
 
     if (detailsRow == null && profileRow == null) return null;
 
-    final profile =
-        profileRow != null ? Profile.fromJson(profileRow) : null;
-    final details =
-        detailsRow != null ? DriverDetails.fromJson(detailsRow) : null;
+    final profile = profileRow != null ? Profile.fromJson(profileRow) : null;
+    final details = detailsRow != null
+        ? DriverDetails.fromJson(detailsRow)
+        : null;
     TaxiCompany? company;
     if (details?.companyId != null) {
       for (final c in companies) {
@@ -1059,9 +1277,7 @@ class TaxiyaRepository {
       final currentDb = existingByCode[code];
       final expiresAt = now
           .add(
-            Duration(
-              days: achieved.grantsPremiumZoneStatsFor15Days ? 15 : 30,
-            ),
+            Duration(days: achieved.grantsPremiumZoneStatsFor15Days ? 15 : 30),
           )
           .toIso8601String();
 
@@ -1076,7 +1292,8 @@ class TaxiyaRepository {
           });
           touchedDb = true;
         } catch (_) {}
-      } else if (currentDb.level.level < achieved.level || !currentDb.isActive) {
+      } else if (currentDb.level.level < achieved.level ||
+          !currentDb.isActive) {
         try {
           await _client
               .from('driver_badges')
@@ -1106,7 +1323,9 @@ class TaxiyaRepository {
     }
 
     await _cache.saveKnownBadgeLevels(driverId, knownLevels);
-    final updatedBadges = touchedDb ? await fetchDriverBadges(driverId) : existing;
+    final updatedBadges = touchedDb
+        ? await fetchDriverBadges(driverId)
+        : existing;
 
     // Si las políticas RLS restringen escritura directa en `driver_badges`, reflejamos igual el progreso local.
     final fallbackMerged = <DriverBadge>[...updatedBadges];
@@ -1198,7 +1417,8 @@ class TaxiyaRepository {
           'status': SupportTicketStatus.open.dbValue,
         })
         .select()
-        .single();
+        .single()
+        .timeout(const Duration(seconds: 6));
     return SupportTicket.fromJson(Map<String, dynamic>.from(row));
   }
 
@@ -1214,7 +1434,7 @@ class TaxiyaRepository {
         .toList();
   }
 
-  // ---- Suscripciones, Publicidad Local y Analítica Premium (Fase 5) ----
+  // ---- Suscripciones y Analítica Premium ----
 
   Future<Profile> updateMySubscriptionTier({
     required String userId,
@@ -1236,45 +1456,6 @@ class TaxiyaRepository {
     final profile = Profile.fromJson(Map<String, dynamic>.from(row));
     await _cache.saveProfile(profile);
     return profile;
-  }
-
-  Future<List<AdBanner>> fetchActiveAdBanners(String localityId) async {
-    if (localityId.trim().isEmpty) return const <AdBanner>[];
-    try {
-      final rows = await _client
-          .from('ad_banners')
-          .select()
-          .eq('locality_id', localityId)
-          .eq('is_active', true)
-          .eq('is_paid', true)
-          .order('created_at', ascending: false);
-      final parsed = (rows as List<dynamic>)
-          .map((e) => AdBanner.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((AdBanner banner) => banner.isCurrentlyRunning())
-          .toList();
-      await _cache.saveAdBanners(localityId, parsed);
-      return parsed;
-    } catch (_) {
-      return _cache
-          .loadAdBanners(localityId)
-          .where((AdBanner banner) => banner.isCurrentlyRunning())
-          .toList();
-    }
-  }
-
-  Future<void> incrementAdBannerClick({
-    required String bannerId,
-    required int nextClicksCount,
-  }) async {
-    try {
-      await _client
-          .from('ad_banners')
-          .update(<String, dynamic>{'clicks_count': nextClicksCount})
-          .eq('id', bannerId);
-    } catch (_) {
-      // Si las políticas RLS restringen escritura directa desde cliente móvil,
-      // no bloqueamos la apertura del enlace de WhatsApp o web del comercio.
-    }
   }
 
   Future<List<FavoriteDriverEntry>> fetchFavoriteDrivers(
