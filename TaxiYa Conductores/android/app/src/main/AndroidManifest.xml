@@ -39,6 +39,12 @@
             android:name="id.flutter.flutter_background_service.BackgroundService"
             android:foregroundServiceType="location" />
         <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_taxiya" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/taxiya_notification_color" />
+        <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-3940256099942544~3347511713" />
         <!-- Don't delete the meta-data below.

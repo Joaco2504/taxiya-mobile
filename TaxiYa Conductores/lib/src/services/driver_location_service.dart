@@ -21,7 +21,7 @@ Future<void> configureDriverBackgroundService() async {
   }
 
   final notifications = FlutterLocalNotificationsPlugin();
-  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  const androidInit = AndroidInitializationSettings('@drawable/ic_stat_taxiya');
   const darwinInit = DarwinInitializationSettings();
   await notifications.initialize(
     settings: const InitializationSettings(

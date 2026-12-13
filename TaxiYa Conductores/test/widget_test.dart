@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +17,7 @@ import 'package:taxiya_conductores/src/screens/driver_auth_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_onboarding_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_settings_screen.dart';
 import 'package:taxiya_conductores/src/screens/driver_status_gate_screen.dart';
+import 'package:taxiya_conductores/src/services/driver_map_pin_renderer.dart';
 import 'package:taxiya_conductores/src/services/driver_tts_service.dart';
 import 'package:taxiya_conductores/src/widgets/driver_home_skeleton.dart';
 import 'package:taxiya_core/taxiya_core.dart';
@@ -244,6 +247,7 @@ void main() {
           ),
         ),
       );
+      await tester.pump(const Duration(milliseconds: 350));
 
       expect(find.text('Equipaje grande'), findsNWidgets(2));
       expect(find.text('Silla de ruedas'), findsNWidgets(2));
@@ -798,6 +802,182 @@ void main() {
         );
         expect(find.text(q), findsOneWidget);
       }
+    },
+  );
+
+  testWidgets(
+    'UX-2B: ic_stat_taxiya resources, camera padding, passenger header, visual route & asset fallbacks',
+    (WidgetTester tester) async {
+      for (final density in <String>[
+        'mdpi',
+        'hdpi',
+        'xhdpi',
+        'xxhdpi',
+        'xxxhdpi',
+      ]) {
+        final iconFile = File(
+          'android/app/src/main/res/drawable-$density/ic_stat_taxiya.png',
+        );
+        expect(
+          iconFile.existsSync(),
+          isTrue,
+          reason: 'Falta ic_stat_taxiya.png en drawable-$density',
+        );
+      }
+
+      final manifestXml = File(
+        'android/app/src/main/AndroidManifest.xml',
+      ).readAsStringSync();
+      expect(
+        manifestXml,
+        contains('com.google.firebase.messaging.default_notification_icon'),
+      );
+      expect(manifestXml, contains('@drawable/ic_stat_taxiya'));
+      expect(
+        manifestXml,
+        contains('com.google.firebase.messaging.default_notification_color'),
+      );
+
+      final incomingPadding = computeDriverMapCameraPadding(
+        hasActiveTrip: false,
+        hasIncomingOrder: true,
+        screenHeight: 800,
+      );
+      final activePadding = computeDriverMapCameraPadding(
+        hasActiveTrip: true,
+        hasIncomingOrder: false,
+        screenHeight: 800,
+      );
+      expect(incomingPadding.bottom, greaterThanOrEqualTo(320));
+      expect(activePadding.bottom, greaterThanOrEqualTo(300));
+
+      const passengerProfile = Profile(
+        id: 'pas-ux2b',
+        fullName: 'María Fernanda Soria',
+        phone: '+5493835499887',
+        email: 'maria@taxiya.ar',
+        role: TaxiyaRole.passenger,
+        accountStatus: TaxiyaAccountStatus.active,
+        localityId: 'belen',
+        avatarUrl: 'avatar:pasajero_fem_2',
+        subscriptionTier: SubscriptionTier.free,
+        subscriptionExpiresAt: null,
+        fcmToken: null,
+        themeMode: 'light',
+        notifyPromos: true,
+        createdAt: null,
+        updatedAt: null,
+      );
+
+      const sampleTrip = Trip(
+        id: 'trip-ux2b',
+        passengerId: 'pas-ux2b',
+        driverId: 'drv-1',
+        localityId: 'belen',
+        status: TripStatus.accepted,
+        originAddress: 'Plaza Olmos de Aguilera',
+        originPoint: GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Hospital Zonal Belén',
+        destPoint: GeoPoint(lat: -27.6480, lng: -67.0240),
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+      );
+
+      var calledPassenger = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: Scaffold(
+            body: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                DriverIncomingOrderCard(
+                  trip: sampleTrip,
+                  passengerProfile: passengerProfile,
+                  driverLocation: const GeoPoint(lat: -27.6520, lng: -67.0290),
+                  prioritySeconds: 5,
+                  accepting: false,
+                  onAccept: () {},
+                  onDismiss: () {},
+                ),
+                const SizedBox(height: 12),
+                DriverActiveTripPanel(
+                  trip: sampleTrip,
+                  passengerProfile: passengerProfile,
+                  driverLocation: const GeoPoint(lat: -27.6520, lng: -67.0290),
+                  pendingSyncCount: 0,
+                  busy: false,
+                  onAdvanceStatus: (_) {},
+                  onLongWaitChoiceWait: () {},
+                  onLongWaitChoiceRelease: () {},
+                  onOpenChat: () {},
+                  onCallPassenger: () => calledPassenger = true,
+                  onPanic: () {},
+                  onCancel: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('María Fernanda Soria'), findsNWidgets(2));
+      expect(find.text('Subida'), findsNWidgets(2));
+      expect(find.text('Destino'), findsNWidgets(2));
+      expect(find.text('Plaza Olmos de Aguilera'), findsNWidgets(2));
+      expect(find.text('Hospital Zonal Belén'), findsNWidgets(2));
+      expect(find.byType(TaxiyaAvatar), findsNWidgets(2));
+
+      final callBtn = find.byIcon(Icons.call_rounded).first;
+      await tester.ensureVisible(callBtn);
+      await tester.tap(callBtn);
+      expect(calledPassenger, isTrue);
+
+      // Verificamos fallback visual de los 4 pasos de bienvenida y guías por marca.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: DriverWelcomeOnboardingScreen(
+            onFinished: () {},
+            initialBrand: DriverPhoneBrand.xiaomi,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Conexión en vivo y mapa libre'), findsOneWidget);
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.text('Siguiente'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('30 insignias y Turno Nocturno'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: const DriverBackgroundDiagnosticScreen(
+            initialBrand: DriverPhoneBrand.motorola,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Guía paso a paso según tu teléfono'),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Pasá batería a "Sin restricciones"'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Pasá batería a "Sin restricciones"'), findsOneWidget);
     },
   );
 }

@@ -71,15 +71,17 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
     try {
       if (_isRegister) {
         final localityId = _selectedLocalityId ?? localities.firstOrNull?.id;
-        final res = await client.auth.signUp(
-          email: email,
-          password: password,
-          data: <String, dynamic>{
-            'role': 'driver',
-            'full_name': _nameCtrl.text.trim(),
-            'phone': _phoneCtrl.text.trim(),
-            'locality_id': ?localityId,
-          },
+        final res = await TaxiyaTaxiActionButton.runWithMinLaunchAnimation(
+          () => client.auth.signUp(
+            email: email,
+            password: password,
+            data: <String, dynamic>{
+              'role': 'driver',
+              'full_name': _nameCtrl.text.trim(),
+              'phone': _phoneCtrl.text.trim(),
+              'locality_id': ?localityId,
+            },
+          ),
         );
 
         var session = res.session;
@@ -120,9 +122,11 @@ class _DriverAuthScreenState extends ConsumerState<DriverAuthScreen> {
           ref.invalidate(currentProfileProvider);
         }
       } else {
-        final res = await client.auth.signInWithPassword(
-          email: email,
-          password: password,
+        final res = await TaxiyaTaxiActionButton.runWithMinLaunchAnimation(
+          () => client.auth.signInWithPassword(
+            email: email,
+            password: password,
+          ),
         );
         final user = res.user;
         if (user != null) {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 /// Tipo de tramo de ruta mostrado en el mapa del conductor.
@@ -67,7 +68,7 @@ DriverActiveRouteLeg? resolveActiveTripRouteLeg(
 }
 
 /// Tarjeta gigante de pedido entrante para operar con una mano mientras el chofer está En línea.
-class DriverIncomingOrderCard extends StatelessWidget {
+class DriverIncomingOrderCard extends StatefulWidget {
   const DriverIncomingOrderCard({
     super.key,
     required this.trip,
@@ -76,6 +77,7 @@ class DriverIncomingOrderCard extends StatelessWidget {
     required this.accepting,
     required this.onAccept,
     required this.onDismiss,
+    this.passengerProfile,
   });
 
   final Trip trip;
@@ -84,14 +86,41 @@ class DriverIncomingOrderCard extends StatelessWidget {
   final bool accepting;
   final VoidCallback onAccept;
   final VoidCallback onDismiss;
+  final Profile? passengerProfile;
+
+  @override
+  State<DriverIncomingOrderCard> createState() =>
+      _DriverIncomingOrderCardState();
+}
+
+class _DriverIncomingOrderCardState extends State<DriverIncomingOrderCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
 
   String? _distanceLabel() {
-    if (driverLocation == null || trip.originPoint == null) return null;
+    final driverLocation = widget.driverLocation;
+    final origin = widget.trip.originPoint;
+    if (driverLocation == null || origin == null) return null;
     final meters = haversineDistanceMeters(
-      driverLocation!.lat,
-      driverLocation!.lng,
-      trip.originPoint!.lat,
-      trip.originPoint!.lng,
+      driverLocation.lat,
+      driverLocation.lng,
+      origin.lat,
+      origin.lng,
     );
     if (meters < 1000) return 'A ${meters.round()} m tuyo';
     return 'A ${(meters / 1000).toStringAsFixed(1)} km tuyo';
@@ -101,145 +130,176 @@ class DriverIncomingOrderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final colors = context.taxiyaColors;
+    final trip = widget.trip;
+    final passengerProfile = widget.passengerProfile;
     final dist = _distanceLabel();
+    final requesterName = passengerProfile?.fullName?.trim().isNotEmpty == true
+        ? passengerProfile!.fullName!.trim()
+        : 'Pasajero TaxiYa';
 
-    return Card(
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: scheme.primary, width: 2.2),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+    return AnimatedBuilder(
+          animation: _pulseController,
+          builder: (context, child) {
+            final t = Curves.easeInOut.transform(_pulseController.value);
+            final borderColor = Color.lerp(
+              scheme.primary.withValues(alpha: 0.55),
+              scheme.primary,
+              t,
+            )!;
+            final borderWidth = 2.0 + (1.1 * t);
+            return Card(
+              elevation: 6 + (3 * t),
+              shadowColor: scheme.primary.withValues(alpha: 0.28 * t),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: borderColor, width: borderWidth),
+              ),
+              child: child,
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    trip.scheduledFor != null
-                        ? 'Reserva programada'
-                        : 'Nuevo pedido de taxi',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: scheme.primary,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-                if (prioritySeconds > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.success.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'Prioridad +${prioritySeconds}s',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: colors.success,
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
                       ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        trip.scheduledFor != null
+                            ? 'Reserva programada'
+                            : 'Nuevo pedido de taxi',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: scheme.primary,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    if (widget.prioritySeconds > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.success.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'Prioridad +${widget.prioritySeconds}s',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: colors.success,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    if (dist != null)
+                      Text(
+                        dist,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _PassengerHeaderRow(
+                  passengerProfile: passengerProfile,
+                  fallbackName: requesterName,
+                  subtitle: trip.hasThirdPartyRider
+                      ? 'Solicita el móvil para ${trip.riderName!.trim()}'
+                      : 'Pasajero solicitante',
+                  onCallPassenger: null,
+                ),
+                const SizedBox(height: 12),
+                _TripRouteVisualBlock(
+                  originAddress:
+                      trip.originAddress?.trim().isNotEmpty == true
+                          ? trip.originAddress!
+                          : 'Punto marcado en mapa',
+                  destAddress: trip.destAddress?.trim().isNotEmpty == true
+                      ? trip.destAddress!
+                      : 'A confirmar con el pasajero',
+                ),
+                if (trip.isRoundTrip) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Ida y vuelta · Espera estimada: ${trip.waitMinutes ?? 10} min',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.secondary,
                     ),
                   ),
                 ],
-                const Spacer(),
-                if (dist != null)
-                  Text(
-                    dist,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
+                if (trip.hasThirdPartyRider) ...[
+                  const SizedBox(height: 8),
+                  _ThirdPartyNoticeChip(riderName: trip.riderName!.trim()),
+                ],
+                if (trip.parsedTripNeeds.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
+                ],
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: widget.accepting ? null : widget.onDismiss,
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    label: const Text('Omitir'),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                SizedBox(
+                  width: double.infinity,
+                  height: 64,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.success,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: widget.accepting ? null : widget.onAccept,
+                    icon: widget.accepting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.check_rounded, size: 26),
+                    label: const Text(
+                      'Aceptar viaje',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 18,
+                      ),
                     ),
                   ),
+                ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              'Subida: ${trip.originAddress ?? 'Punto marcado en mapa'}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Destino: ${trip.destAddress?.trim().isNotEmpty == true ? trip.destAddress! : 'A confirmar con el pasajero'}',
-              style: TextStyle(fontSize: 13.5, color: colors.textSecondary),
-            ),
-            if (trip.isRoundTrip) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Ida y vuelta · Espera estimada: ${trip.waitMinutes ?? 10} min',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.secondary,
-                ),
-              ),
-            ],
-            if (trip.hasThirdPartyRider) ...[
-              const SizedBox(height: 8),
-              _ThirdPartyNoticeChip(riderName: trip.riderName!.trim()),
-            ],
-            if (trip.parsedTripNeeds.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
-            ],
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: accepting ? null : onDismiss,
-                icon: const Icon(Icons.close_rounded, size: 18),
-                label: const Text('Omitir'),
-              ),
-            ),
-            const SizedBox(height: 4),
-            SizedBox(
-              width: double.infinity,
-              height: 64,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.success,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: accepting ? null : onAccept,
-                icon: accepting
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.check_rounded, size: 26),
-                label: const Text(
-                  'Aceptar viaje',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+          ),
+        )
+        .animate(key: ValueKey<String>('incoming_order_${trip.id}'))
+        .fadeIn(duration: 240.ms)
+        .slideY(begin: 0.12, end: 0, duration: 300.ms, curve: Curves.easeOutCubic);
   }
 }
 
@@ -260,6 +320,7 @@ class DriverActiveTripPanel extends StatelessWidget {
     required this.onCancel,
     this.onOpenTaximeter,
     this.onNavigate,
+    this.onCallPassenger,
     this.onCallThirdParty,
     this.onWhatsAppThirdParty,
   });
@@ -277,6 +338,7 @@ class DriverActiveTripPanel extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback? onOpenTaximeter;
   final VoidCallback? onNavigate;
+  final VoidCallback? onCallPassenger;
   final VoidCallback? onCallThirdParty;
   final VoidCallback? onWhatsAppThirdParty;
 
@@ -371,30 +433,43 @@ class DriverActiveTripPanel extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 10),
-            Text(
-              passengerProfile?.fullName?.trim().isNotEmpty == true
-                  ? 'Pasajero: ${passengerProfile!.fullName}'
-                  : 'Pasajero asignado',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            const SizedBox(height: 12),
+            _PassengerHeaderRow(
+              passengerProfile: passengerProfile,
+              fallbackName: 'Pasajero asignado',
+              subtitle: trip.hasThirdPartyRider
+                  ? 'Solicitante del viaje'
+                  : 'Pasajero a bordo',
+              showCallButton: true,
+              onCallPassenger:
+                  onCallPassenger ??
+                  (passengerProfile?.phone?.trim().isNotEmpty == true
+                      ? () async {
+                          final ok =
+                              await TaxiyaExternalLauncher.openPhoneDialer(
+                                passengerProfile!.phone,
+                              );
+                          if (!ok && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('No pudimos abrir el marcador.'),
+                              ),
+                            );
+                          }
+                        }
+                      : null),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Subida: ${trip.originAddress ?? 'Punto en mapa'}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-              ),
+            const SizedBox(height: 12),
+            _TripRouteVisualBlock(
+              originAddress:
+                  trip.originAddress?.trim().isNotEmpty == true
+                      ? trip.originAddress!
+                      : 'Punto en mapa',
+              destAddress:
+                  trip.destAddress?.trim().isNotEmpty == true
+                      ? trip.destAddress!
+                      : 'A confirmar con el pasajero',
             ),
-            if (trip.destAddress != null && trip.destAddress!.isNotEmpty)
-              Text(
-                'Destino: ${trip.destAddress}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: colors.textSecondary),
-              ),
             if (trip.parsedTripNeeds.isNotEmpty) ...[
               const SizedBox(height: 8),
               _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
@@ -863,6 +938,217 @@ class _TripToolbarAction extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _PassengerHeaderRow extends StatelessWidget {
+  const _PassengerHeaderRow({
+    required this.passengerProfile,
+    required this.fallbackName,
+    required this.subtitle,
+    this.showCallButton = false,
+    this.onCallPassenger,
+  });
+
+  final Profile? passengerProfile;
+  final String fallbackName;
+  final String subtitle;
+  final bool showCallButton;
+  final VoidCallback? onCallPassenger;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+    final displayName = passengerProfile?.fullName?.trim().isNotEmpty == true
+        ? passengerProfile!.fullName!.trim()
+        : fallbackName;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          TaxiyaAvatar(
+            avatarUrl: passengerProfile?.avatarUrl,
+            fullName: displayName,
+            radius: 21,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          if (showCallButton)
+            IconButton.filledTonal(
+              onPressed: onCallPassenger,
+              tooltip: onCallPassenger != null
+                  ? 'Llamar al pasajero'
+                  : 'Teléfono no disponible',
+              icon: const Icon(Icons.call_rounded, size: 20),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TripRouteVisualBlock extends StatelessWidget {
+  const _TripRouteVisualBlock({
+    required this.originAddress,
+    required this.destAddress,
+  });
+
+  final String originAddress;
+  final String destAddress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: 24,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 3),
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: colors.success.withValues(alpha: 0.22),
+                      ),
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: colors.success,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Container(
+                        width: 2.5,
+                        margin: const EdgeInsets.only(top: 4),
+                        decoration: BoxDecoration(
+                          color: colors.border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Subida',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.success,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        originAddress,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 24,
+              child: Column(
+                children: [
+                  Container(width: 2.5, height: 3, color: colors.border),
+                  Icon(
+                    Icons.location_on_rounded,
+                    size: 19,
+                    color: scheme.error,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Destino',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.error,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    destAddress,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

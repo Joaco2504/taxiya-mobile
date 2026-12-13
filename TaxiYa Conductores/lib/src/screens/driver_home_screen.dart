@@ -16,6 +16,7 @@ import '../features/taximeter/driver_taximeter_screen.dart';
 import '../features/trips/driver_trip_widgets.dart';
 import '../providers/driver_providers.dart';
 import '../services/driver_location_service.dart';
+import '../services/driver_map_pin_renderer.dart';
 import '../services/driver_tts_service.dart';
 import 'driver_settings_screen.dart';
 
@@ -39,10 +40,12 @@ class DriverHomeScreen extends ConsumerStatefulWidget {
 class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     with WidgetsBindingObserver {
   MapboxMap? _mapboxMap;
-  CircleAnnotationManager? _selfMarkerManager;
-  CircleAnnotation? _selfMarker;
+  final DriverMapPinRenderer _pinRenderer = DriverMapPinRenderer();
+  PointAnnotationManager? _selfPinManager;
+  PointAnnotation? _selfPin;
+  bool? _lastSelfPinOnline;
   PolylineAnnotationManager? _routeLineManager;
-  CircleAnnotationManager? _routeTargetMarkerManager;
+  PointAnnotationManager? _tripPinManager;
   final List<StreamSubscription<MapContentGestureContext>> _gestureSubs =
       <StreamSubscription<MapContentGestureContext>>[];
 
@@ -51,9 +54,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   DriverRouteLegKind? _activeRouteLegKind;
   String? _activeRouteLabel;
   String? _lastRouteSignature;
+  String? _lastFramedSignature;
   GeoPoint? _lastRouteFetchOrigin;
   bool _fetchingRoute = false;
   bool _pendingRoutePostFrame = false;
+  bool _pendingIncomingPreviewPostFrame = false;
 
   Timer? _foregroundGpsTimer;
   Timer? _clockRefreshTimer;
@@ -81,6 +86,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Trip? _optimisticTrip;
   Profile? _passengerProfile;
   String? _loadedPassengerId;
+  Profile? _incomingPassengerProfile;
+  String? _loadedIncomingPassengerId;
+  String? _previewedIncomingOrderId;
 
   bool _ghostPausedOffline = false;
   bool _releasingGhostTrip = false;
@@ -399,28 +407,31 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   }
 
   Future<void> _updateDriverMarker(GeoPoint point) async {
-    final manager = _selfMarkerManager;
+    final manager = _selfPinManager;
     if (manager == null) return;
     final coords = Point(coordinates: Position(point.lng, point.lat));
-    final markerColor =
-        (widget.details.isOnline
-                ? TaxiyaColors.lightSuccess
-                : TaxiyaColors.lightPrimary)
-            .toARGB32();
-    final existing = _selfMarker;
-    if (existing == null) {
-      _selfMarker = await manager.create(
-        CircleAnnotationOptions(
+    final isOnline = widget.details.isOnline;
+    final onlineChanged = _lastSelfPinOnline != isOnline;
+    final existing = _selfPin;
+
+    if (existing == null || onlineChanged) {
+      final bytes = await _pinRenderer.taxiPin(isOnline: isOnline);
+      if (!mounted) return;
+      if (existing != null) {
+        await manager.deleteAll();
+      }
+      _selfPin = await manager.create(
+        PointAnnotationOptions(
           geometry: coords,
-          circleRadius: 10.5,
-          circleColor: markerColor,
-          circleStrokeColor: Colors.white.toARGB32(),
-          circleStrokeWidth: 3.0,
+          image: bytes,
+          iconAnchor: IconAnchor.BOTTOM,
+          iconSize: 0.52,
+          symbolSortKey: 10.0,
         ),
       );
+      _lastSelfPinOnline = isOnline;
     } else {
       existing.geometry = coords;
-      existing.circleColor = markerColor;
       await manager.update(existing);
     }
   }
@@ -508,9 +519,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       ),
     ]);
 
-    _selfMarkerManager = await map.annotations.createCircleAnnotationManager();
-    _routeTargetMarkerManager = await map.annotations
-        .createCircleAnnotationManager();
+    _selfPinManager = await map.annotations.createPointAnnotationManager();
+    _tripPinManager = await map.annotations.createPointAnnotationManager();
     _routeLineManager = await map.annotations.createPolylineAnnotationManager();
     await _routeLineManager?.setLineCap(LineCap.ROUND);
     final markerPoint = _latestGps ?? _initialCameraCenter;
@@ -521,6 +531,155 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       final currentGps = _latestGps ?? widget.details.currentLocation;
       final leg = resolveActiveTripRouteLeg(activeTrip, currentGps);
       await _syncActiveTripRoute(activeTrip, leg);
+    } else {
+      final searchingTrips =
+          ref.read(searchingTripsProvider).value ?? const <Trip>[];
+      final badges =
+          ref.read(driverBadgesProvider).value ?? const <DriverBadge>[];
+      final pendingOrder = _selectEligibleIncomingOrder(searchingTrips, badges);
+      if (pendingOrder != null) {
+        await _syncIncomingOrderMapPreview(pendingOrder);
+      }
+    }
+  }
+
+  Future<void> _frameCoordinatesAboveSheet(
+    List<GeoPoint> rawPoints, {
+    required bool hasActiveTrip,
+    required bool hasIncomingOrder,
+  }) async {
+    final map = _mapboxMap;
+    if (map == null || !mounted || rawPoints.isEmpty) return;
+
+    final distinctPoints = <GeoPoint>[];
+    for (final p in rawPoints) {
+      final alreadyClose = distinctPoints.any(
+        (existing) =>
+            haversineDistanceMeters(existing.lat, existing.lng, p.lat, p.lng) <
+            25.0,
+      );
+      if (!alreadyClose) {
+        distinctPoints.add(p);
+      }
+    }
+
+    if (mounted && _followUserLocation) {
+      setState(() => _followUserLocation = false);
+    }
+
+    if (distinctPoints.length == 1) {
+      await _centerMapOn(distinctPoints.first, ensureComfortableZoom: true);
+      return;
+    }
+
+    final padding = computeDriverMapCameraPadding(
+      hasActiveTrip: hasActiveTrip,
+      hasIncomingOrder: hasIncomingOrder,
+      screenHeight: MediaQuery.sizeOf(context).height,
+    );
+    final cam = await map.cameraForCoordinates(
+      distinctPoints
+          .map((GeoPoint p) => Point(coordinates: Position(p.lng, p.lat)))
+          .toList(),
+      padding,
+      0,
+      0,
+    );
+    if (!mounted) return;
+    final targetZoom = (cam.zoom ?? 14.8).clamp(11.0, 16.0);
+    await map.flyTo(
+      CameraOptions(center: cam.center, zoom: targetZoom),
+      MapAnimationOptions(duration: 550),
+    );
+  }
+
+  void _scheduleIncomingOrderPreviewIfNeeded(Trip? incomingOrder) {
+    if (_pendingIncomingPreviewPostFrame || _mapboxMap == null) return;
+    final nextId = incomingOrder?.id;
+    if (nextId == _previewedIncomingOrderId) return;
+    _pendingIncomingPreviewPostFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingIncomingPreviewPostFrame = false;
+      if (!mounted) return;
+      unawaited(_syncIncomingOrderMapPreview(incomingOrder));
+    });
+  }
+
+  Future<void> _syncIncomingOrderMapPreview(Trip? order) async {
+    final tripPinManager = _tripPinManager;
+    if (tripPinManager == null) return;
+
+    final currentActive =
+        _optimisticTrip ?? ref.read(activeDriverTripProvider).value;
+    if (currentActive != null) return;
+
+    if (order == null) {
+      _previewedIncomingOrderId = null;
+      await _routeLineManager?.deleteAll();
+      await tripPinManager.deleteAll();
+      return;
+    }
+
+    _previewedIncomingOrderId = order.id;
+    await _routeLineManager?.deleteAll();
+    await tripPinManager.deleteAll();
+
+    final pointsToFrame = <GeoPoint>[];
+    final origin = order.originPoint;
+    final dest = order.destPoint;
+
+    if (origin != null) {
+      final pickupBytes = await _pinRenderer.pickupPin();
+      if (!mounted) return;
+      await tripPinManager.create(
+        PointAnnotationOptions(
+          geometry: Point(coordinates: Position(origin.lng, origin.lat)),
+          image: pickupBytes,
+          iconAnchor: IconAnchor.BOTTOM,
+          iconSize: 0.55,
+          symbolSortKey: 6.0,
+        ),
+      );
+      pointsToFrame.add(origin);
+    }
+
+    if (dest != null) {
+      final destBytes = await _pinRenderer.destinationPin(
+        label: 'Destino',
+        isReturn: false,
+      );
+      if (!mounted) return;
+      await tripPinManager.create(
+        PointAnnotationOptions(
+          geometry: Point(coordinates: Position(dest.lng, dest.lat)),
+          image: destBytes,
+          iconAnchor: IconAnchor.BOTTOM,
+          iconSize: 0.55,
+          symbolSortKey: 5.0,
+        ),
+      );
+      pointsToFrame.add(dest);
+    }
+
+    final driverGps = _latestGps ?? widget.details.currentLocation;
+    if (driverGps != null && origin != null) {
+      final meters = haversineDistanceMeters(
+        driverGps.lat,
+        driverGps.lng,
+        origin.lat,
+        origin.lng,
+      );
+      if (meters <= 4500) {
+        pointsToFrame.add(driverGps);
+      }
+    }
+
+    if (pointsToFrame.isNotEmpty) {
+      await _frameCoordinatesAboveSheet(
+        pointsToFrame,
+        hasActiveTrip: false,
+        hasIncomingOrder: true,
+      );
     }
   }
 
@@ -581,9 +740,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     if (_fetchingRoute) return;
     if (activeTrip == null || leg == null) {
       _lastRouteSignature = null;
+      _lastFramedSignature = null;
       _lastRouteFetchOrigin = null;
       await _routeLineManager?.deleteAll();
-      await _routeTargetMarkerManager?.deleteAll();
+      await _tripPinManager?.deleteAll();
       if (mounted &&
           (_activeRouteInfo != null ||
               _activeRouteLegKind != null ||
@@ -598,8 +758,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     }
 
     final lineManager = _routeLineManager;
-    final targetManager = _routeTargetMarkerManager;
-    if (lineManager == null || targetManager == null) return;
+    final pinManager = _tripPinManager;
+    if (lineManager == null || pinManager == null) return;
 
     _fetchingRoute = true;
     final signature = _routeSignature(activeTrip, leg);
@@ -621,40 +781,103 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       }
 
       await lineManager.deleteAll();
-      await targetManager.deleteAll();
+      await pinManager.deleteAll();
 
-      final color = switch (leg.kind) {
+      final highlightColor = switch (leg.kind) {
         DriverRouteLegKind.pickup => TaxiyaColors.lightPrimary,
         DriverRouteLegKind.destination => TaxiyaColors.lightSecondary,
-        DriverRouteLegKind.returnOrigin => TaxiyaColors.lightWarning,
+        DriverRouteLegKind.returnOrigin => TaxiyaColors.lightSecondary,
       };
+      final lineCoords = route.points
+          .map((GeoPoint p) => Position(p.lng, p.lat))
+          .toList();
 
+      // Ruta de doble capa: base oscura de alto contraste + línea principal brillante.
       await lineManager.create(
         PolylineAnnotationOptions(
-          geometry: LineString(
-            coordinates: route.points
-                .map((GeoPoint p) => Position(p.lng, p.lat))
-                .toList(),
-          ),
-          lineColor: color.toARGB32(),
-          lineWidth: 5.5,
-          lineBorderColor: Colors.white.toARGB32(),
-          lineBorderWidth: 1.5,
+          geometry: LineString(coordinates: lineCoords),
+          lineColor: const Color(0xFF0F172A).toARGB32(),
+          lineWidth: 8.0,
+          lineSortKey: 1.0,
+          lineJoin: LineJoin.ROUND,
+        ),
+      );
+      await lineManager.create(
+        PolylineAnnotationOptions(
+          geometry: LineString(coordinates: lineCoords),
+          lineColor: highlightColor.toARGB32(),
+          lineWidth: 5.0,
+          lineSortKey: 2.0,
           lineJoin: LineJoin.ROUND,
         ),
       );
 
-      await targetManager.create(
-        CircleAnnotationOptions(
-          geometry: Point(
-            coordinates: Position(leg.target.lng, leg.target.lat),
+      final pointsToFrame = <GeoPoint>[
+        if (route.points.isNotEmpty) route.points.first,
+        if (route.points.length > 2) route.points[route.points.length ~/ 2],
+        if (route.points.isNotEmpty) route.points.last,
+      ];
+
+      final originPinPoint = activeTrip.originPoint;
+      if (originPinPoint != null) {
+        final pickupBytes = await _pinRenderer.pickupPin();
+        if (!mounted) return;
+        await pinManager.create(
+          PointAnnotationOptions(
+            geometry: Point(
+              coordinates: Position(originPinPoint.lng, originPinPoint.lat),
+            ),
+            image: pickupBytes,
+            iconAnchor: IconAnchor.BOTTOM,
+            iconSize: 0.55,
+            symbolSortKey: 7.0,
           ),
-          circleRadius: 10.5,
-          circleColor: color.toARGB32(),
-          circleStrokeColor: Colors.white.toARGB32(),
-          circleStrokeWidth: 3.0,
-        ),
-      );
+        );
+        pointsToFrame.add(originPinPoint);
+      }
+
+      final destPinPoint = activeTrip.destPoint;
+      if (destPinPoint != null &&
+          (leg.kind != DriverRouteLegKind.pickup ||
+              originPinPoint == null ||
+              haversineDistanceMeters(
+                    originPinPoint.lat,
+                    originPinPoint.lng,
+                    destPinPoint.lat,
+                    destPinPoint.lng,
+                  ) >
+                  25.0)) {
+        final isReturn = leg.kind == DriverRouteLegKind.returnOrigin;
+        final destBytes = await _pinRenderer.destinationPin(
+          label: isReturn ? 'Destino' : 'Destino',
+          isReturn: isReturn,
+        );
+        if (!mounted) return;
+        await pinManager.create(
+          PointAnnotationOptions(
+            geometry: Point(
+              coordinates: Position(destPinPoint.lng, destPinPoint.lat),
+            ),
+            image: destBytes,
+            iconAnchor: IconAnchor.BOTTOM,
+            iconSize: 0.55,
+            symbolSortKey: 6.0,
+          ),
+        );
+        if (leg.kind != DriverRouteLegKind.pickup) {
+          pointsToFrame.add(destPinPoint);
+        }
+      }
+
+      final legFrameKey = '${activeTrip.id}:${leg.kind.name}';
+      if (_lastFramedSignature != legFrameKey && pointsToFrame.isNotEmpty) {
+        _lastFramedSignature = legFrameKey;
+        await _frameCoordinatesAboveSheet(
+          pointsToFrame,
+          hasActiveTrip: true,
+          hasIncomingOrder: false,
+        );
+      }
 
       _lastRouteSignature = signature;
       _lastRouteFetchOrigin = leg.start;
@@ -674,7 +897,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Future<void> _initAlertNotificationChannel() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings(
+        '@drawable/ic_stat_taxiya',
+      );
       await _localNotifications.initialize(
         settings: const InitializationSettings(android: androidInit),
       );
@@ -705,10 +930,12 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         id: id,
         title: title,
         body: body,
-        notificationDetails: const NotificationDetails(
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             'taxiya_driver_orders',
             'Pedidos y alertas de viaje',
+            icon: '@drawable/ic_stat_taxiya',
+            color: TaxiyaColors.lightPrimary,
             importance: Importance.max,
             priority: Priority.max,
           ),
@@ -804,11 +1031,27 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Future<void> _loadPassengerForTrip(String passengerId) async {
     if (_loadedPassengerId == passengerId) return;
     _loadedPassengerId = passengerId;
+    if (passengerId == _loadedIncomingPassengerId &&
+        _incomingPassengerProfile != null) {
+      setState(() => _passengerProfile = _incomingPassengerProfile);
+      return;
+    }
     final prof = await ref
         .read(taxiyaRepositoryProvider)
         .fetchPublicProfileReadOnly(passengerId);
     if (mounted) {
       setState(() => _passengerProfile = prof);
+    }
+  }
+
+  Future<void> _loadIncomingPassenger(String passengerId) async {
+    if (_loadedIncomingPassengerId == passengerId) return;
+    _loadedIncomingPassengerId = passengerId;
+    final prof = await ref
+        .read(taxiyaRepositoryProvider)
+        .fetchPublicProfileReadOnly(passengerId);
+    if (mounted && _loadedIncomingPassengerId == passengerId) {
+      setState(() => _incomingPassengerProfile = prof);
     }
   }
 
@@ -1170,6 +1413,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     final incomingOrder = activeTrip == null
         ? _selectEligibleIncomingOrder(searchingTrips, badges)
         : null;
+    if (incomingOrder != null &&
+        incomingOrder.passengerId != _loadedIncomingPassengerId) {
+      unawaited(_loadIncomingPassenger(incomingOrder.passengerId));
+    }
     unawaited(_syncIncomingOrderAlert(incomingOrder));
 
     final pendingMutationsCount = ref
@@ -1187,6 +1434,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         ? resolveActiveTripRouteLeg(activeTrip, currentGps)
         : null;
     _scheduleActiveRouteSyncIfNeeded(activeTrip, activeRouteLeg, currentGps);
+    if (activeTrip == null) {
+      _scheduleIncomingOrderPreviewIfNeeded(incomingOrder);
+    } else {
+      _previewedIncomingOrderId = null;
+    }
 
     return Scaffold(
       drawer: Drawer(
@@ -1628,22 +1880,23 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                       )
                     else if (incomingOrder != null)
                       DriverIncomingOrderCard(
+                        key: ValueKey<String>(incomingOrder.id),
                         trip: incomingOrder,
                         driverLocation: currentGps,
+                        passengerProfile: _incomingPassengerProfile,
                         prioritySeconds: _maxPrioritySeconds(badges),
                         accepting: _acceptingOrder,
                         onAccept: () => _acceptIncomingOrder(incomingOrder),
                         onDismiss: () async {
                           await _stopIncomingOrderAlert();
                           if (mounted) {
-                            setState(
-                              () => _dismissedOrderIds.add(incomingOrder.id),
-                            );
+                            setState(() {
+                              _dismissedOrderIds.add(incomingOrder.id);
+                              _followUserLocation = true;
+                            });
                           }
                         },
-                      ).animate(
-                        key: ValueKey<String>('order_anim_${incomingOrder.id}'),
-                      ).fadeIn(duration: 200.ms).slideY(begin: 0.08)
+                      )
                     else ...[
                       Card(
                         elevation: 4,

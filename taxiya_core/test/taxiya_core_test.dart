@@ -1312,6 +1312,66 @@ void main() {
         expect(analytics.zonesForHour(14).first.label, 'Plaza Belén');
       },
     );
+
+    test(
+      'UX-2B: TaxiyaTaxiActionButton.runWithMinLaunchAnimation enforces >= 750ms',
+      () async {
+        expect(
+          TaxiyaTaxiActionButton.minLaunchDuration,
+          const Duration(milliseconds: 750),
+        );
+        final sw = Stopwatch()..start();
+        final result = await TaxiyaTaxiActionButton.runWithMinLaunchAnimation(
+          () async => 'logged-in',
+        );
+        sw.stop();
+        expect(result, 'logged-in');
+        expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(720));
+      },
+    );
+
+    testWidgets(
+      'UX-2B: TaxiyaTaxiActionButton holds visible animation for at least 750ms',
+      (WidgetTester tester) async {
+        var loading = false;
+        late StateSetter setLocal;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: StatefulBuilder(
+              builder: (BuildContext context, StateSetter setState) {
+                setLocal = setState;
+                return Scaffold(
+                  body: TaxiyaTaxiActionButton(
+                    label: 'Ingresar',
+                    loadingLabel: 'Ingresando...',
+                    loading: loading,
+                    onPressed: () {},
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        expect(find.text('Ingresar'), findsOneWidget);
+
+        setLocal(() => loading = true);
+        await tester.pump();
+        expect(find.text('Ingresando...'), findsOneWidget);
+
+        await tester.pump(const Duration(milliseconds: 150));
+        setLocal(() => loading = false);
+        await tester.pump();
+        // Aunque el backend respondió a los 150 ms, sigue visible la carrera.
+        expect(find.text('Ingresando...'), findsOneWidget);
+
+        await tester.pump(const Duration(milliseconds: 650));
+        await tester.pump();
+        expect(find.text('Ingresar'), findsOneWidget);
+      },
+    );
   });
 }
 

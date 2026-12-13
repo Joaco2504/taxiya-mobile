@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
@@ -45,7 +47,7 @@ class TaxiyaSkeletonBox extends StatelessWidget {
 }
 
 /// Botón principal de TaxiYa (56 px, radio 16 px) con animación de arranque de taxi
-/// de izquierda a derecha mientras [loading] es verdadero.
+/// de izquierda a derecha con estela luminosa (duración mínima visible de 750 ms).
 class TaxiyaTaxiActionButton extends StatefulWidget {
   const TaxiyaTaxiActionButton({
     super.key,
@@ -55,6 +57,21 @@ class TaxiyaTaxiActionButton extends StatefulWidget {
     this.loadingLabel = 'Iniciando...',
     this.icon,
   });
+
+  /// Duración mínima visible de la carrera de taxi al iniciar sesión o enviar.
+  static const Duration minLaunchDuration = Duration(milliseconds: 750);
+
+  /// Ejecuta [action] asegurando al menos [minDuration] de espera visible.
+  static Future<T> runWithMinLaunchAnimation<T>(
+    Future<T> Function() action, {
+    Duration minDuration = minLaunchDuration,
+  }) async {
+    final results = await Future.wait<dynamic>(<Future<dynamic>>[
+      action(),
+      Future<void>.delayed(minDuration),
+    ]);
+    return results[0] as T;
+  }
 
   final String label;
   final String loadingLabel;
@@ -69,32 +86,59 @@ class TaxiyaTaxiActionButton extends StatefulWidget {
 class _TaxiyaTaxiActionButtonState extends State<TaxiyaTaxiActionButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _taxiCtrl;
+  Timer? _minHoldTimer;
+  bool _holdingMinAnimation = false;
 
   @override
   void initState() {
     super.initState();
     _taxiCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1150),
+      duration: const Duration(milliseconds: 900),
     );
     if (widget.loading) {
-      _taxiCtrl.repeat();
+      _startRace();
+    }
+  }
+
+  void _startRace() {
+    _minHoldTimer?.cancel();
+    _holdingMinAnimation = true;
+    _taxiCtrl.repeat();
+    _minHoldTimer = Timer(
+      TaxiyaTaxiActionButton.minLaunchDuration,
+      _onMinLaunchElapsed,
+    );
+  }
+
+  void _onMinLaunchElapsed() {
+    if (!mounted) return;
+    _holdingMinAnimation = false;
+    if (!widget.loading) {
+      setState(() {});
+      _taxiCtrl
+        ..stop()
+        ..reset();
     }
   }
 
   @override
   void didUpdateWidget(covariant TaxiyaTaxiActionButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.loading && !_taxiCtrl.isAnimating) {
-      _taxiCtrl.repeat();
-    } else if (!widget.loading && _taxiCtrl.isAnimating) {
-      _taxiCtrl.stop();
-      _taxiCtrl.reset();
+    if (!oldWidget.loading && widget.loading) {
+      _startRace();
+    } else if (oldWidget.loading && !widget.loading) {
+      if (!_holdingMinAnimation) {
+        _taxiCtrl
+          ..stop()
+          ..reset();
+      }
     }
   }
 
   @override
   void dispose() {
+    _minHoldTimer?.cancel();
     _taxiCtrl.dispose();
     super.dispose();
   }
@@ -102,9 +146,10 @@ class _TaxiyaTaxiActionButtonState extends State<TaxiyaTaxiActionButton>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final enabled = !widget.loading && widget.onPressed != null;
+    final showLaunchAnimation = widget.loading || _holdingMinAnimation;
+    final enabled = !showLaunchAnimation && widget.onPressed != null;
 
-    if (!widget.loading) {
+    if (!showLaunchAnimation) {
       return SizedBox(
         height: 56,
         width: double.infinity,
@@ -166,8 +211,9 @@ class _TaxiyaTaxiActionButtonState extends State<TaxiyaTaxiActionButton>
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             colors: [
-                              scheme.onPrimary.withValues(alpha: 0.0),
-                              scheme.onPrimary.withValues(alpha: 0.14),
+                              Colors.white.withValues(alpha: 0.0),
+                              Colors.white.withValues(alpha: 0.28),
+                              scheme.onPrimary.withValues(alpha: 0.16),
                             ],
                           ),
                         ),
@@ -180,7 +226,7 @@ class _TaxiyaTaxiActionButtonState extends State<TaxiyaTaxiActionButton>
                       child: Container(
                         height: 2,
                         decoration: BoxDecoration(
-                          color: scheme.onPrimary.withValues(alpha: 0.2),
+                          color: scheme.onPrimary.withValues(alpha: 0.24),
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -204,7 +250,7 @@ class _TaxiyaTaxiActionButtonState extends State<TaxiyaTaxiActionButton>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: scheme.onPrimary.withValues(alpha: 0.92),
+                          color: scheme.onPrimary.withValues(alpha: 0.94),
                           fontSize: 12,
                           height: 1.15,
                           fontWeight: FontWeight.w800,

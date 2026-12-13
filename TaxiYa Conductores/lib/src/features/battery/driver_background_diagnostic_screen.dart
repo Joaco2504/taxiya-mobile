@@ -74,6 +74,7 @@ class _BrandVisualStep {
     required this.title,
     required this.description,
     this.isToggleStyle = true,
+    this.assetPath,
   });
 
   final String screenHeader;
@@ -84,6 +85,7 @@ class _BrandVisualStep {
   final String title;
   final String description;
   final bool isToggleStyle;
+  final String? assetPath;
 }
 
 const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
@@ -99,6 +101,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'Entrá a Administrar aplicaciones > TaxiYa Conductores y encendé "Inicio automático" para que el GPS vuelva si reiniciás.',
           isToggleStyle: true,
+          assetPath: 'assets/battery_guides/bateria_xiaomi_1.png',
         ),
         _BrandVisualStep(
           screenHeader: 'Ahorro de batería',
@@ -110,6 +113,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'MIUI y HyperOS cierran el GPS a los pocos minutos si queda en modo recomendado. Seleccioná "Sin restricciones".',
           isToggleStyle: false,
+          assetPath: 'assets/battery_guides/bateria_xiaomi_2.png',
         ),
         _BrandVisualStep(
           screenHeader: 'Apps recientes',
@@ -134,6 +138,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'Permití que TaxiYa use batería en segundo plano sin límite para recibir pedidos con la pantalla bloqueada.',
           isToggleStyle: false,
+          assetPath: 'assets/battery_guides/bateria_motorola_1.png',
         ),
         _BrandVisualStep(
           screenHeader: 'Ubicación de la app',
@@ -145,6 +150,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'Con la pantalla apagada, el teléfono sigue enviando tu posición al pasajero y al mapa operativo.',
           isToggleStyle: false,
+          assetPath: 'assets/battery_guides/bateria_motorola_2.png',
         ),
       ],
       DriverPhoneBrand.samsung: <_BrandVisualStep>[
@@ -158,6 +164,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'En Samsung One UI, "Optimizado" corta el servicio GPS cuando guardás el celular en el bolsillo.',
           isToggleStyle: false,
+          assetPath: 'assets/battery_guides/bateria_samsung_1.png',
         ),
         _BrandVisualStep(
           screenHeader: 'Límites de uso en segundo plano',
@@ -169,6 +176,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'Sumá TaxiYa Conductores en "Aplicaciones nunca suspendidas" y sacala de suspensión profunda si aparece ahí.',
           isToggleStyle: true,
+          assetPath: 'assets/battery_guides/bateria_samsung_2.png',
         ),
       ],
       DriverPhoneBrand.other: <_BrandVisualStep>[
@@ -182,6 +190,7 @@ const Map<DriverPhoneBrand, List<_BrandVisualStep>> _brandSteps =
           description:
               'Abrí Info de la aplicación > Batería y elegí "Sin restricciones" o "No optimizar".',
           isToggleStyle: false,
+          assetPath: 'assets/battery_guides/bateria_generico_1.png',
         ),
         _BrandVisualStep(
           screenHeader: 'Permisos del sistema',
@@ -931,6 +940,25 @@ class _BrandScreenMockup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final assetPath = step.assetPath;
+    if (assetPath == null) {
+      return _buildVectorMockup(context);
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Image.asset(
+        assetPath,
+        height: 162,
+        width: double.infinity,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) =>
+            _buildVectorMockup(context),
+      ),
+    );
+  }
+
+  Widget _buildVectorMockup(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final colors = context.taxiyaColors;
 

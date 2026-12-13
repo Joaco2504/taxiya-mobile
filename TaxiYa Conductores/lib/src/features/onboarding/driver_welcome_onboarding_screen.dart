@@ -37,6 +37,7 @@ class _DriverWelcomeOnboardingScreenState
           'Activá el interruptor En línea para aparecer en el radar. Podés mover y hacer zoom en el mapa sin rebotes y volver a tu posición tocando Mi ubicación.',
       mainIcon: Icons.explore_rounded,
       accentKind: _SlideIllustrationKind.liveMap,
+      assetPath: 'assets/onboarding/onboarding_1_mapa.png',
     ),
     _WelcomeSlideData(
       badge: '2 · Pedidos',
@@ -45,6 +46,7 @@ class _DriverWelcomeOnboardingScreenState
           'Cada pedido cercano suena y la app te lo lee en voz alta para que no quites la vista de la calle. Tocá el botón grande de ancho completo para tomarlo primero.',
       mainIcon: Icons.record_voice_over_rounded,
       accentKind: _SlideIllustrationKind.oneTapVoice,
+      assetPath: 'assets/onboarding/onboarding_2_pedidos.png',
     ),
     _WelcomeSlideData(
       badge: '3 · En la calle',
@@ -53,6 +55,7 @@ class _DriverWelcomeOnboardingScreenState
           'Si subís un pasajero en la esquina, tocá Ocupado (viaje de la calle) para pausar pedidos sin desconectarte. También tenés un taxímetro local de referencia.',
       mainIcon: Icons.speed_rounded,
       accentKind: _SlideIllustrationKind.streetAndMeter,
+      assetPath: 'assets/onboarding/onboarding_3_herramientas.png',
     ),
     _WelcomeSlideData(
       badge: '4 · Insignias',
@@ -61,6 +64,7 @@ class _DriverWelcomeOnboardingScreenState
           'Subí de Madera a Obsidiana en 5 categorías, incluido el Turno Nocturno (00:00 a 06:00 hs). Ganás hasta 8 segundos de ventaja en pedidos y estadísticas por zona.',
       mainIcon: Icons.workspace_premium_rounded,
       accentKind: _SlideIllustrationKind.badges,
+      assetPath: 'assets/onboarding/onboarding_4_insignias.png',
     ),
   ];
 
@@ -277,6 +281,7 @@ class _WelcomeSlideData {
     required this.description,
     required this.mainIcon,
     required this.accentKind,
+    required this.assetPath,
   });
 
   final String badge;
@@ -284,6 +289,7 @@ class _WelcomeSlideData {
   final String description;
   final IconData mainIcon;
   final _SlideIllustrationKind accentKind;
+  final String assetPath;
 }
 
 class _WelcomeIllustrationCard extends StatelessWidget {
@@ -294,15 +300,14 @@ class _WelcomeIllustrationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final colors = context.taxiyaColors;
 
     return Card(
       elevation: 4,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: Container(
         height: 184,
-        padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -312,7 +317,24 @@ class _WelcomeIllustrationCard extends StatelessWidget {
             ],
           ),
         ),
-        child: switch (slide.accentKind) {
+        child: Image.asset(
+          slide.assetPath,
+          width: double.infinity,
+          height: 184,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => Padding(
+            padding: const EdgeInsets.all(18),
+            child: _buildFallbackArtwork(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFallbackArtwork(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+    return switch (slide.accentKind) {
           _SlideIllustrationKind.liveMap => Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -431,9 +453,7 @@ class _WelcomeIllustrationCard extends StatelessWidget {
               ),
             ],
           ),
-        },
-      ),
-    );
+        };
   }
 }
 
