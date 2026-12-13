@@ -994,6 +994,94 @@ void main() {
         }
       },
     );
+
+    test(
+      'Phase 6C: DriverDetails street busy, document expiry traffic light & Hive TTS/taximeter settings',
+      () async {
+        final now = DateTime(2026, 12, 13, 10, 0);
+        final parsed = DriverDetails.fromJson(<String, dynamic>{
+          'user_id': 'drv-6c',
+          'company_id': null,
+          'dni': '30123456',
+          'car_brand': 'Fiat',
+          'car_model': 'Cronos',
+          'car_color': 'Blanco',
+          'car_type': 'sedan',
+          'car_photo_url': 'https://example.com/car.jpg',
+          'plate_number': 'AE123CD',
+          'selfie_url': 'drv-6c/selfie.png',
+          'license_front_url': 'drv-6c/lf.png',
+          'license_back_url': 'drv-6c/lb.png',
+          'municipal_permit_url': 'drv-6c/mp.png',
+          'permit_expiry_date': '2027-01-07', // 25 días (amarillo)
+          'license_expiry_date': '2026-12-23', // 10 días (naranja)
+          'insurance_expiry_date': '2026-12-10', // vencido -3 días (rojo, no bloqueante)
+          'rtv_expiry_date': '2027-06-01', // > 30 días (ok)
+          'show_plate_public': true,
+          'show_permit_public': true,
+          'is_online': true,
+          'is_street_busy': true,
+          'rating_avg': 5.0,
+          'total_trips': 12,
+        });
+
+        expect(parsed.isStreetBusy, isTrue);
+        final roundTripped = DriverDetails.fromJson(parsed.toCacheJson());
+        expect(roundTripped.isStreetBusy, isTrue);
+        expect(roundTripped.licenseExpiryDate?.day, 23);
+        expect(roundTripped.insuranceExpiryDate?.day, 10);
+        expect(roundTripped.rtvExpiryDate?.month, 6);
+
+        final report = DriverDocumentExpiryEvaluator.evaluate(parsed, now);
+        expect(report.alerts.length, 3);
+        expect(report.highestSeverity, DocumentExpirySeverity.expired);
+        expect(report.isOperationBlockedByExpiredPermit, isFalse);
+        expect(report.alerts[0].type, DriverDocumentType.vehicleInsurance);
+        expect(report.alerts[0].severity, DocumentExpirySeverity.expired);
+        expect(report.alerts[1].type, DriverDocumentType.driverLicense);
+        expect(report.alerts[1].severity, DocumentExpirySeverity.urgent15);
+        expect(report.alerts[2].type, DriverDocumentType.municipalPermit);
+        expect(report.alerts[2].severity, DocumentExpirySeverity.warning30);
+
+        final blocked = DriverDetails.fromJson(<String, dynamic>{
+          ...parsed.toCacheJson(),
+          'permit_expiry_date': '2026-12-11',
+        });
+        final blockedReport = DriverDocumentExpiryEvaluator.evaluate(
+          blocked,
+          now,
+        );
+        expect(blockedReport.isOperationBlockedByExpiredPermit, isTrue);
+
+        final tempDir = await Directory.systemTemp.createTemp('taxiya_6c_hive_');
+        try {
+          Hive.init(tempDir.path);
+          await Future.wait([
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveCoreBox),
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveSettingsBox),
+          ]);
+          const cache = HiveCacheService();
+          expect(cache.driverTtsEnabled, isTrue);
+          await cache.setDriverTtsEnabled(false);
+          expect(cache.driverTtsEnabled, isFalse);
+
+          await cache.saveTaximeterConfig(
+            baseFare: 1500,
+            per100m: 150,
+            perWaitMinute: 120,
+          );
+          final meterCfg = cache.loadTaximeterConfig();
+          expect(meterCfg['base_fare'], 1500);
+          expect(meterCfg['per_100m'], 150);
+          expect(meterCfg['per_wait_min'], 120);
+        } finally {
+          await Hive.close();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
   });
 }
 

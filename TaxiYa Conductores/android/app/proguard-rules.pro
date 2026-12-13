@@ -22,9 +22,11 @@
 -keep class com.google.ads.** { *; }
 -dontwarn com.google.android.gms.ads.**
 
-# Background Location Service & Flutter Local Notifications
+# Background Location Service, TTS & Flutter Local Notifications
 -keep class id.flutter.flutter_background_service.** { *; }
 -keep class com.dexterous.** { *; }
+-keep class com.tundralabs.fluttertts.** { *; }
+-dontwarn com.tundralabs.fluttertts.**
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }

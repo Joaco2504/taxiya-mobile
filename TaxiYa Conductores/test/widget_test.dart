@@ -3,8 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:taxiya_conductores/src/features/battery/driver_background_diagnostic_screen.dart';
+import 'package:taxiya_conductores/src/features/documents/driver_document_alerts_banner.dart';
+import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_controller.dart';
+import 'package:taxiya_conductores/src/features/taximeter/driver_taximeter_screen.dart';
 import 'package:taxiya_conductores/src/features/trips/driver_trip_widgets.dart';
 import 'package:taxiya_conductores/src/screens/driver_status_gate_screen.dart';
+import 'package:taxiya_conductores/src/services/driver_tts_service.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 void main() {
@@ -224,6 +228,7 @@ void main() {
                     onCancel: () {},
                     onCallThirdParty: () => calledThirdParty = true,
                     onWhatsAppThirdParty: () => whatsAppThirdParty = true,
+                    onOpenTaximeter: () {},
                   ),
                 ],
               ),
@@ -237,8 +242,11 @@ void main() {
       expect(find.text('Viajo con mascota'), findsNWidgets(2));
       expect(find.text('Pasajero tercero: Ana Pérez'), findsNWidgets(2));
       expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('Taxímetro'), findsOneWidget);
       expect(find.text('Llamar'), findsOneWidget);
       expect(find.text('WhatsApp'), findsOneWidget);
+      final acceptSize = tester.getSize(find.text('Aceptar viaje'));
+      expect(acceptSize.width, greaterThan(100));
 
       await tester.ensureVisible(find.text('Llamar'));
       await tester.tap(find.text('Llamar'));
@@ -246,6 +254,118 @@ void main() {
       await tester.tap(find.text('WhatsApp'));
       expect(calledThirdParty, isTrue);
       expect(whatsAppThirdParty, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Phase 6C: TTS announcement, document expiry banner & local private taximeter screen work cleanly',
+    (WidgetTester tester) async {
+      const incoming = Trip(
+        id: 'trip-tts',
+        passengerId: 'pas-1',
+        driverId: null,
+        localityId: 'belen',
+        status: TripStatus.searching,
+        originAddress: 'Hospital Zonal',
+        originPoint: GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Terminal',
+        destPoint: null,
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+        tripNeeds: <String>['large_luggage'],
+      );
+
+      final announcement = DriverTtsFormatter.buildIncomingTripAnnouncement(
+        incoming,
+      );
+      expect(announcement, contains('Hospital Zonal'));
+      expect(announcement, contains('Terminal'));
+      expect(announcement, contains('equipaje grande'));
+
+      const meterSample = DriverTaximeterState(
+        baseFareArs: 1500,
+        per100mArs: 150,
+        perWaitMinuteArs: 100,
+        distanceMeters: 540, // 5 fichas -> 750
+        waitSeconds: 125, // 2 min -> 200
+      );
+      expect(meterSample.fichasCount, 5);
+      expect(meterSample.billableWaitMinutes, 2);
+      expect(meterSample.totalArs, closeTo(2450.0, 0.01));
+      expect(DriverTaximeterState.formatArs(meterSample.totalArs), r'$ 2.450,00');
+
+      final now = DateTime(2026, 12, 13);
+      final expiringDetails = DriverDetails(
+        userId: 'drv-1',
+        companyId: null,
+        dni: '30123456',
+        carBrand: 'Fiat',
+        carModel: 'Cronos',
+        carColor: 'Blanco',
+        carType: 'Sedán',
+        carPhotoUrl: null,
+        plateNumber: 'AE123CD',
+        selfieUrl: null,
+        licenseFrontUrl: null,
+        licenseBackUrl: null,
+        municipalPermitUrl: null,
+        permitExpiryDate: DateTime(2026, 12, 10), // vencida
+        licenseExpiryDate: DateTime(2026, 12, 23), // 10 días (naranja)
+        insuranceExpiryDate: DateTime(2027, 1, 8), // 26 días (amarillo)
+        rtvExpiryDate: DateTime(2027, 8, 1), // ok
+        showPlatePublic: true,
+        showPermitPublic: true,
+        isOnline: false,
+        currentLocation: null,
+        lastLocationAt: null,
+        ratingAvg: null,
+        totalTrips: 0,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  DriverDocumentExpiryBanner(
+                    details: expiringDetails,
+                    nowOverride: now,
+                  ),
+                  const Expanded(child: DriverTaximeterScreen()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Habilitación municipal vencida'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Herramienta referencial de uso interno. Respetá las tarifas oficiales vigentes de tu municipio',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Iniciar conteo'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Guardar tarifas locales'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Guardar tarifas locales'), findsOneWidget);
     },
   );
 }

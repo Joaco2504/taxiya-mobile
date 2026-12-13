@@ -153,3 +153,21 @@ class SimpleModeNotifier extends Notifier<bool> {
 final simpleModeProvider = NotifierProvider<SimpleModeNotifier, bool>(
   SimpleModeNotifier.new,
 );
+
+/// Preferencia de lectura en voz alta de pedidos entrantes en Conductores.
+class DriverTtsEnabledNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    return ref.watch(hiveCacheProvider).driverTtsEnabled;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(hiveCacheProvider).setDriverTtsEnabled(enabled);
+  }
+}
+
+final driverTtsEnabledProvider =
+    NotifierProvider<DriverTtsEnabledNotifier, bool>(
+      DriverTtsEnabledNotifier.new,
+    );

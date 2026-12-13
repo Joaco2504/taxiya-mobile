@@ -300,6 +300,7 @@ class TaxiyaRepository {
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final payload = <String, dynamic>{
       'is_online': isOnline,
+      if (!isOnline) 'is_street_busy': false,
       'updated_at': nowIso,
       if (location != null)
         'current_location': toPostGisEwkt(location.lat, location.lng),
@@ -314,6 +315,50 @@ class TaxiyaRepository {
     if (location != null) {
       await _cache.clearPendingGps();
     }
+  }
+
+  /// Activa o desactiva "Ocupado (viaje de la calle)" sin cortar la sesión En línea.
+  Future<void> setDriverStreetBusy({
+    required String userId,
+    required bool isStreetBusy,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await _client
+        .from('driver_details')
+        .update(<String, dynamic>{
+          'is_street_busy': isStreetBusy,
+          'updated_at': nowIso,
+        })
+        .eq('user_id', userId);
+  }
+
+  /// Actualiza fechas de vencimiento de documentación del chofer en `taxiya.driver_details`.
+  Future<DriverDetails> updateDriverDocumentExpiries({
+    required String userId,
+    DateTime? permitExpiryDate,
+    DateTime? licenseExpiryDate,
+    DateTime? insuranceExpiryDate,
+    DateTime? rtvExpiryDate,
+  }) async {
+    String? fmt(DateTime? d) => d?.toIso8601String().split('T').first;
+    final payload = <String, dynamic>{
+      if (permitExpiryDate != null) 'permit_expiry_date': fmt(permitExpiryDate),
+      if (licenseExpiryDate != null)
+        'license_expiry_date': fmt(licenseExpiryDate),
+      if (insuranceExpiryDate != null)
+        'insurance_expiry_date': fmt(insuranceExpiryDate),
+      if (rtvExpiryDate != null) 'rtv_expiry_date': fmt(rtvExpiryDate),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    final row = await _client
+        .from('driver_details')
+        .update(payload)
+        .eq('user_id', userId)
+        .select()
+        .single();
+    final details = DriverDetails.fromJson(Map<String, dynamic>.from(row));
+    await _cache.saveDriverDetails(details);
+    return details;
   }
 
   Future<void> pushDriverLocation({
@@ -355,7 +400,7 @@ class TaxiyaRepository {
         .asyncMap((List<Map<String, dynamic>> rows) async {
           final drivers = rows
               .map((r) => DriverDetails.fromJson(r))
-              .where((d) => d.currentLocation != null)
+              .where((d) => d.currentLocation != null && !d.isStreetBusy)
               .toList();
           if (drivers.isEmpty) return const <OnlineDriverView>[];
 

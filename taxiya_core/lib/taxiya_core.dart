@@ -17,6 +17,7 @@ export 'src/services/hive_cache_service.dart';
 export 'src/services/revenuecat_service.dart';
 export 'src/theme/taxiya_theme.dart';
 export 'src/utils/date_format_utils.dart';
+export 'src/utils/document_expiry_evaluator.dart';
 export 'src/utils/ghost_watchdog.dart';
 export 'src/utils/postgis_utils.dart';
 export 'src/utils/taxiya_external_launcher.dart';

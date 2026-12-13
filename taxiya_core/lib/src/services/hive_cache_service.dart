@@ -103,6 +103,40 @@ class HiveCacheService {
   Future<void> setSimpleMode(bool value) =>
       _settingsBox.put('passenger_simple_mode', value);
 
+  bool get driverTtsEnabled =>
+      (_settingsBox.get('driver_tts_enabled') as bool?) ?? true;
+  Future<void> setDriverTtsEnabled(bool value) =>
+      _settingsBox.put('driver_tts_enabled', value);
+
+  /// Configuración local privada del taxímetro de referencia (nunca se envía a Supabase).
+  Map<String, double> loadTaximeterConfig() {
+    final raw = _settingsBox.get('driver_taximeter_config');
+    if (raw is Map) {
+      return <String, double>{
+        'base_fare': (raw['base_fare'] as num?)?.toDouble() ?? 0.0,
+        'per_100m': (raw['per_100m'] as num?)?.toDouble() ?? 0.0,
+        'per_wait_min': (raw['per_wait_min'] as num?)?.toDouble() ?? 0.0,
+      };
+    }
+    return const <String, double>{
+      'base_fare': 0.0,
+      'per_100m': 0.0,
+      'per_wait_min': 0.0,
+    };
+  }
+
+  Future<void> saveTaximeterConfig({
+    required double baseFare,
+    required double per100m,
+    required double perWaitMinute,
+  }) async {
+    await _settingsBox.put('driver_taximeter_config', <String, double>{
+      'base_fare': baseFare < 0 ? 0 : baseFare,
+      'per_100m': per100m < 0 ? 0 : per100m,
+      'per_wait_min': perWaitMinute < 0 ? 0 : perWaitMinute,
+    });
+  }
+
   String? get driverMobileUnit =>
       _settingsBox.get('driver_mobile_unit') as String?;
   Future<void> setDriverMobileUnit(String? value) async {

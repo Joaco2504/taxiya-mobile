@@ -359,9 +359,13 @@ class DriverDetails {
     required this.licenseBackUrl,
     required this.municipalPermitUrl,
     required this.permitExpiryDate,
+    this.licenseExpiryDate,
+    this.insuranceExpiryDate,
+    this.rtvExpiryDate,
     required this.showPlatePublic,
     required this.showPermitPublic,
     required this.isOnline,
+    this.isStreetBusy = false,
     required this.currentLocation,
     required this.lastLocationAt,
     required this.ratingAvg,
@@ -383,13 +387,26 @@ class DriverDetails {
   final String? licenseBackUrl;
   final String? municipalPermitUrl;
   final DateTime? permitExpiryDate;
+  final DateTime? licenseExpiryDate;
+  final DateTime? insuranceExpiryDate;
+  final DateTime? rtvExpiryDate;
   final bool showPlatePublic;
   final bool showPermitPublic;
   final bool isOnline;
+  final bool isStreetBusy;
   final GeoPoint? currentLocation;
   final DateTime? lastLocationAt;
   final double? ratingAvg;
   final int totalTrips;
+
+  bool get isMunicipalPermitExpired {
+    final expiry = permitExpiryDate?.toLocal();
+    if (expiry == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final expiryDay = DateTime(expiry.year, expiry.month, expiry.day);
+    return expiryDay.isBefore(today);
+  }
 
   bool get hasCompleteDossier =>
       (dni?.trim().isNotEmpty ?? false) &&
@@ -423,9 +440,13 @@ class DriverDetails {
       licenseBackUrl: json['license_back_url'] as String?,
       municipalPermitUrl: json['municipal_permit_url'] as String?,
       permitExpiryDate: _parseDate(json['permit_expiry_date']),
+      licenseExpiryDate: _parseDate(json['license_expiry_date']),
+      insuranceExpiryDate: _parseDate(json['insurance_expiry_date']),
+      rtvExpiryDate: _parseDate(json['rtv_expiry_date']),
       showPlatePublic: (json['show_plate_public'] as bool?) ?? true,
       showPermitPublic: (json['show_permit_public'] as bool?) ?? true,
       isOnline: (json['is_online'] as bool?) ?? false,
+      isStreetBusy: (json['is_street_busy'] as bool?) ?? false,
       currentLocation: parsePostGisPoint(json['current_location']),
       lastLocationAt: _parseDate(json['last_location_at']),
       ratingAvg: (json['rating_avg'] as num?)?.toDouble(),
@@ -449,9 +470,13 @@ class DriverDetails {
     'license_back_url': licenseBackUrl,
     'municipal_permit_url': municipalPermitUrl,
     'permit_expiry_date': permitExpiryDate?.toIso8601String(),
+    'license_expiry_date': licenseExpiryDate?.toIso8601String(),
+    'insurance_expiry_date': insuranceExpiryDate?.toIso8601String(),
+    'rtv_expiry_date': rtvExpiryDate?.toIso8601String(),
     'show_plate_public': showPlatePublic,
     'show_permit_public': showPermitPublic,
     'is_online': isOnline,
+    'is_street_busy': isStreetBusy,
     'current_location': currentLocation == null
         ? null
         : {'lat': currentLocation!.lat, 'lng': currentLocation!.lng},

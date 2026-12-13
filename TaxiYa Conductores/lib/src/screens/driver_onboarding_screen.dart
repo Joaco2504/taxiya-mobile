@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import '../features/documents/driver_document_alerts_banner.dart';
 import '../services/image_upload_helper.dart';
 
 /// Wizard de registro de modalidad, vehículo y legajo digital para choferes.
@@ -48,6 +49,9 @@ class _DriverOnboardingScreenState
   final _plateCtrl = TextEditingController();
   final _mobileUnitCtrl = TextEditingController();
   DateTime? _permitExpiryDate;
+  DateTime? _licenseExpiryDate;
+  DateTime? _insuranceExpiryDate;
+  DateTime? _rtvExpiryDate;
 
   // Paso 3: Documentos (bytes nuevos o URL/path existente)
   Uint8List? _selfieBytes;
@@ -67,6 +71,9 @@ class _DriverOnboardingScreenState
       _dniCtrl.text = d.dni ?? '';
       _plateCtrl.text = d.plateNumber ?? '';
       _permitExpiryDate = d.permitExpiryDate;
+      _licenseExpiryDate = d.licenseExpiryDate;
+      _insuranceExpiryDate = d.insuranceExpiryDate;
+      _rtvExpiryDate = d.rtvExpiryDate;
       if (d.carBrand != null &&
           ArgentinaVehicles.modelsByBrand.containsKey(d.carBrand)) {
         _selectedBrand = d.carBrand!;
@@ -126,18 +133,27 @@ class _DriverOnboardingScreenState
     return false;
   }
 
-  Future<void> _pickPermitDate() async {
+  Future<void> _pickDocExpiry({
+    required String helpText,
+    required DateTime? current,
+    required ValueChanged<DateTime> onSelected,
+  }) async {
     final now = DateTime.now();
-    final initial = _permitExpiryDate ?? now.add(const Duration(days: 180));
+    final initial = current ?? now.add(const Duration(days: 180));
+    final first = DateTime(now.year - 2, 1, 1);
+    final last = DateTime(now.year + 10, 12, 31);
+    final safeInitial = initial.isBefore(first)
+        ? first
+        : (initial.isAfter(last) ? last : initial);
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial.isBefore(now) ? now : initial,
-      firstDate: now.subtract(const Duration(days: 30)),
-      lastDate: now.add(const Duration(days: 365 * 6)),
-      helpText: 'Vencimiento de habilitación',
+      initialDate: safeInitial,
+      firstDate: first,
+      lastDate: last,
+      helpText: helpText,
     );
-    if (picked != null) {
-      setState(() => _permitExpiryDate = picked);
+    if (picked != null && mounted) {
+      setState(() => onSelected(picked));
     }
   }
 
@@ -281,6 +297,7 @@ class _DriverOnboardingScreenState
       });
 
       final expiryIso = _permitExpiryDate!.toIso8601String().split('T').first;
+      String? fmtOpt(DateTime? d) => d?.toIso8601String().split('T').first;
 
       final cleanDni = _dniCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
       final cleanMobileNum = _mobileUnitCtrl.text.trim();
@@ -301,6 +318,11 @@ class _DriverOnboardingScreenState
         'license_back_url': licenseBackPath,
         'municipal_permit_url': permitPath,
         'permit_expiry_date': expiryIso,
+        if (_licenseExpiryDate != null)
+          'license_expiry_date': fmtOpt(_licenseExpiryDate),
+        if (_insuranceExpiryDate != null)
+          'insurance_expiry_date': fmtOpt(_insuranceExpiryDate),
+        if (_rtvExpiryDate != null) 'rtv_expiry_date': fmtOpt(_rtvExpiryDate),
       });
 
       if (mounted) {
@@ -408,7 +430,15 @@ class _DriverOnboardingScreenState
                   children: [
                     if (_step == 0)
                       _buildStepModality(localities, belenCompanies, isBelen),
-                    if (_step == 1) _buildStepVehicle(),
+                    if (_step == 1) ...[
+                      if (widget.existingDetails != null) ...[
+                        DriverDocumentExpiryBanner(
+                          details: widget.existingDetails!,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      _buildStepVehicle(),
+                    ],
                     if (_step == 2) _buildStepDocs(),
                     if (_errorText != null) ...[
                       const SizedBox(height: 14),
@@ -763,12 +793,58 @@ class _DriverOnboardingScreenState
           ),
           const SizedBox(height: 14),
           OutlinedButton.icon(
-            onPressed: _pickPermitDate,
+            onPressed: () => _pickDocExpiry(
+              helpText: 'Vencimiento de habilitación municipal',
+              current: _permitExpiryDate,
+              onSelected: (DateTime d) => _permitExpiryDate = d,
+            ),
             icon: const Icon(Icons.event_available_rounded),
             label: Text(
               _permitExpiryDate == null
-                  ? 'Elegir vencimiento de habilitación municipal'
-                  : 'Vencimiento: ${TaxiyaDateUtils.formatDateAr(_permitExpiryDate)}',
+                  ? 'Vencimiento de habilitación municipal (obligatorio)'
+                  : 'Habilitación: ${TaxiyaDateUtils.formatDateAr(_permitExpiryDate)}',
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _pickDocExpiry(
+              helpText: 'Vencimiento del carnet de conducir',
+              current: _licenseExpiryDate,
+              onSelected: (DateTime d) => _licenseExpiryDate = d,
+            ),
+            icon: const Icon(Icons.badge_outlined),
+            label: Text(
+              _licenseExpiryDate == null
+                  ? 'Vencimiento de carnet de conducir (opcional)'
+                  : 'Carnet: ${TaxiyaDateUtils.formatDateAr(_licenseExpiryDate)}',
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _pickDocExpiry(
+              helpText: 'Vencimiento del seguro del vehículo',
+              current: _insuranceExpiryDate,
+              onSelected: (DateTime d) => _insuranceExpiryDate = d,
+            ),
+            icon: const Icon(Icons.shield_outlined),
+            label: Text(
+              _insuranceExpiryDate == null
+                  ? 'Vencimiento del seguro del vehículo (opcional)'
+                  : 'Seguro: ${TaxiyaDateUtils.formatDateAr(_insuranceExpiryDate)}',
+            ),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _pickDocExpiry(
+              helpText: 'Vencimiento de revisión técnica (RTV)',
+              current: _rtvExpiryDate,
+              onSelected: (DateTime d) => _rtvExpiryDate = d,
+            ),
+            icon: const Icon(Icons.car_repair_outlined),
+            label: Text(
+              _rtvExpiryDate == null
+                  ? 'Vencimiento de revisión técnica RTV (opcional)'
+                  : 'RTV: ${TaxiyaDateUtils.formatDateAr(_rtvExpiryDate)}',
             ),
           ),
         ],

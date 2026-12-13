@@ -8,11 +8,14 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 import '../features/battery/driver_background_diagnostic_screen.dart';
+import '../features/documents/driver_document_alerts_banner.dart';
 import '../features/stats/driver_performance_screen.dart';
 import '../features/support/driver_help_screen.dart';
+import '../features/taximeter/driver_taximeter_screen.dart';
 import '../features/trips/driver_trip_widgets.dart';
 import '../providers/driver_providers.dart';
 import '../services/driver_location_service.dart';
+import '../services/driver_tts_service.dart';
 import 'driver_settings_screen.dart';
 
 /// Pantalla principal del chofer activo: mapa Mapbox + interruptor En línea / Fuera de línea.
@@ -43,6 +46,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   Timer? _foregroundGpsTimer;
   Timer? _clockRefreshTimer;
   bool _togglingStatus = false;
+  bool _togglingStreetBusy = false;
   bool _gpsSyncError = false;
   bool _followUserLocation = true;
   bool? _lastAppliedDarkStyle;
@@ -51,8 +55,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   DateTime? _lastSyncAt;
   DriverBackgroundHealth? _backgroundHealth;
 
-  // Fase 4 & 6A: Motor de viajes, alertas, cola offline y anti-ghosting protegido
+  // Fase 4, 6A & 6C: Motor de viajes, alertas TTS, cola offline y anti-ghosting protegido
   final TaxiyaSoundService _sound = TaxiyaSoundService();
+  final DriverTtsService _tts = DriverTtsService();
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   final DriverGhostWatchdogEvaluator _ghostWatchdog =
@@ -121,6 +126,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       _stopGpsLoop();
       unawaited(_stopIncomingOrderAlert());
     }
+    if (!oldWidget.details.isStreetBusy && widget.details.isStreetBusy) {
+      unawaited(_stopIncomingOrderAlert());
+    }
   }
 
   @override
@@ -143,6 +151,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     _foregroundGpsTimer?.cancel();
     _clockRefreshTimer?.cancel();
     unawaited(_sound.dispose());
+    unawaited(_tts.dispose());
     for (final sub in _gestureSubs) {
       unawaited(sub.cancel());
     }
@@ -206,6 +215,43 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
     try {
       if (turningOn) {
+        final expiryReport = DriverDocumentExpiryEvaluator.evaluate(
+          widget.details,
+        );
+        if (expiryReport.isOperationBlockedByExpiredPermit) {
+          if (mounted) {
+            await showDialog<void>(
+              context: context,
+              builder: (BuildContext ctx) => AlertDialog(
+                title: const Text('Habilitación municipal vencida'),
+                content: Text(
+                  'Tu habilitación municipal venció el ${TaxiyaDateUtils.formatDateAr(widget.details.permitExpiryDate)}. Actualizala para volver a recibir pedidos.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cerrar'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DriverSettingsScreen(
+                            onEditDossier: widget.onEditDossier,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Actualizar fechas'),
+                  ),
+                ],
+              ),
+            );
+          }
+          return;
+        }
+
         final perm = await DriverLocationController.ensurePermissions();
         if (!perm.granted) {
           if (mounted) {
@@ -271,6 +317,48 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       if (mounted) {
         setState(() => _togglingStatus = false);
       }
+    }
+  }
+
+  Future<void> _toggleStreetBusy() async {
+    if (!widget.details.isOnline || _togglingStreetBusy) return;
+    setState(() => _togglingStreetBusy = true);
+    final nextBusy = !widget.details.isStreetBusy;
+
+    try {
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .setDriverStreetBusy(
+            userId: widget.profile.id,
+            isStreetBusy: nextBusy,
+          );
+      if (nextBusy) {
+        await _stopIncomingOrderAlert();
+      }
+      ref.invalidate(driverDetailsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              nextBusy
+                  ? 'Ocupado por viaje de la calle. Seguís sumando horas sin recibir pedidos nuevos.'
+                  : 'Volviste a estar libre para recibir pedidos en TaxiYa.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No pudimos actualizar tu disponibilidad. Revisá tu señal.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingStreetBusy = false);
     }
   }
 
@@ -459,10 +547,12 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   }
 
   Future<void> _syncIncomingOrderAlert(Trip? eligibleOrder) async {
-    if (eligibleOrder == null || !widget.details.isOnline) {
+    if (eligibleOrder == null ||
+        !widget.details.isOnline ||
+        widget.details.isStreetBusy) {
       if (_ringingOrderId != null) {
         _ringingOrderId = null;
-        await _sound.stopOrderRing();
+        await Future.wait(<Future<void>>[_sound.stopOrderRing(), _tts.stop()]);
       }
       return;
     }
@@ -470,6 +560,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     if (_ringingOrderId != eligibleOrder.id) {
       _ringingOrderId = eligibleOrder.id;
       final notify = ref.read(hiveCacheProvider).notifyTrips;
+      final ttsEnabled = ref.read(driverTtsEnabledProvider);
       if (notify) {
         final soundPreset = ref.read(driverSoundPresetProvider);
         await _sound.startOrderRing(preset: soundPreset);
@@ -480,12 +571,19 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
               'Subida: ${eligibleOrder.originAddress ?? 'Ver ubicación en mapa'}',
         );
       }
+      if (ttsEnabled) {
+        unawaited(
+          _tts.speak(
+            DriverTtsFormatter.buildIncomingTripAnnouncement(eligibleOrder),
+          ),
+        );
+      }
     }
   }
 
   Future<void> _stopIncomingOrderAlert() async {
     _ringingOrderId = null;
-    await _sound.stopOrderRing();
+    await Future.wait(<Future<void>>[_sound.stopOrderRing(), _tts.stop()]);
   }
 
   int _maxPrioritySeconds(List<DriverBadge> badges) {
@@ -502,7 +600,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     List<Trip> searchingTrips,
     List<DriverBadge> badges,
   ) {
-    if (!widget.details.isOnline) return null;
+    if (!widget.details.isOnline ||
+        widget.details.isStreetBusy ||
+        widget.details.isMunicipalPermitExpired) {
+      return null;
+    }
     final prioritySec = _maxPrioritySeconds(badges);
     final holdSeconds = (8 - prioritySec).clamp(0, 8);
     final now = DateTime.now();
@@ -904,9 +1006,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         .loadPendingTripMutations()
         .length;
 
-    final expiry = widget.details.permitExpiryDate;
-    final daysToExpire = expiry?.difference(DateTime.now()).inDays;
-    final showExpiryWarning = daysToExpire != null && daysToExpire <= 15;
+    final isStreetBusy = isOnline && widget.details.isStreetBusy;
+    final docExpiryReport = DriverDocumentExpiryEvaluator.evaluate(
+      widget.details,
+    );
     final isNightShift = TaxiyaDateUtils.isNightShift();
 
     return Scaffold(
@@ -982,6 +1085,19 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         profile: widget.profile,
                         details: widget.details,
                       ),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.speed_rounded),
+                title: const Text('Taxímetro de referencia'),
+                subtitle: const Text('Cálculo privado local en tu teléfono'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DriverTaximeterScreen(),
                     ),
                   );
                 },
@@ -1168,14 +1284,19 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                     text:
                         'Turno Nocturno (${TaxiyaDateUtils.nightShiftRangeLabel(context)})',
                   ),
-                if (showExpiryWarning) ...[
+                if (docExpiryReport.hasAlerts) ...[
                   if (isNightShift) const SizedBox(height: 8),
-                  _StatusPillBanner(
-                    icon: Icons.warning_amber_rounded,
-                    color: daysToExpire < 0 ? colors.error : colors.warning,
-                    text: daysToExpire < 0
-                        ? 'Tu habilitación municipal venció el ${TaxiyaDateUtils.formatDateAr(expiry)}. Actualizala.'
-                        : 'Tu habilitación vence en $daysToExpire días (${TaxiyaDateUtils.formatDateAr(expiry)}).',
+                  DriverDocumentExpiryBanner(
+                    details: widget.details,
+                    onUpdateDocs: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DriverSettingsScreen(
+                            onEditDossier: widget.onEditDossier,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
                 if (_gpsSyncError) ...[
@@ -1275,6 +1396,13 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         },
                         onPanic: () => _handleDriverPanic(activeTrip),
                         onCancel: () => _cancelActiveTrip(activeTrip),
+                        onOpenTaximeter: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const DriverTaximeterScreen(),
+                            ),
+                          );
+                        },
                       )
                     else ...[
                       if (incomingOrder != null) ...[
@@ -1339,20 +1467,28 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                     ),
                                     decoration: BoxDecoration(
                                       color:
-                                          (isOnline
-                                                  ? colors.success
-                                                  : colors.textSecondary)
+                                          (isStreetBusy
+                                                  ? colors.warning
+                                                  : (isOnline
+                                                        ? colors.success
+                                                        : colors.textSecondary))
                                               .withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text(
-                                      isOnline ? 'EN LÍNEA' : 'FUERA DE LÍNEA',
+                                      isStreetBusy
+                                          ? 'OCUPADO (CALLE)'
+                                          : (isOnline
+                                                ? 'EN LÍNEA'
+                                                : 'FUERA DE LÍNEA'),
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w800,
-                                        color: isOnline
-                                            ? colors.success
-                                            : colors.textSecondary,
+                                        color: isStreetBusy
+                                            ? colors.warning
+                                            : (isOnline
+                                                  ? colors.success
+                                                  : colors.textSecondary),
                                       ),
                                     ),
                                   ),
@@ -1369,9 +1505,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      isOnline
-                                          ? 'GPS cada 3 s · ${TaxiyaDateUtils.secondsSinceLabel(_lastSyncAt ?? widget.details.lastLocationAt)}'
-                                          : 'GPS pausado hasta que te conectes',
+                                      isStreetBusy
+                                          ? 'Sin pedidos de app · Seguís sumando horas'
+                                          : (isOnline
+                                                ? 'GPS cada 3 s · ${TaxiyaDateUtils.secondsSinceLabel(_lastSyncAt ?? widget.details.lastLocationAt)}'
+                                                : 'GPS pausado hasta que te conectes'),
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 12,
@@ -1381,7 +1519,55 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 14),
+                              if (isOnline) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  height: 50,
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: isStreetBusy
+                                          ? colors.warning.withValues(
+                                              alpha: 0.16,
+                                            )
+                                          : null,
+                                      foregroundColor: isStreetBusy
+                                          ? colors.warning
+                                          : null,
+                                      side: BorderSide(
+                                        color: isStreetBusy
+                                            ? colors.warning
+                                            : colors.border,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    onPressed: _togglingStreetBusy
+                                        ? null
+                                        : _toggleStreetBusy,
+                                    icon: _togglingStreetBusy
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Icon(
+                                            isStreetBusy
+                                                ? Icons.taxi_alert_rounded
+                                                : Icons.hail_rounded,
+                                          ),
+                                    label: Text(
+                                      isStreetBusy
+                                          ? 'Ocupado (viaje de la calle) · Liberar'
+                                          : 'Ocupado (viaje de la calle)',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 12),
                               SizedBox(
                                 height: 60,
                                 child: FilledButton.icon(

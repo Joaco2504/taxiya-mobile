@@ -31,7 +31,7 @@ Backend y Base de Datos: Supabase (`jblsngzlpstojzwsdchb`, PostgreSQL + PostGIS 
   * Regla estricta: prohibido escribir directo desde Flutter en `core` salvo en `core.device_tokens`; todo pasa por `CorePlatformService` usando el cliente autenticado del usuario.
   * `core.record_activity` se invoca con slug (`belen` / `andalgala`, nunca UUID crudo) y throttle mínimo de 15 minutos, difiriendo gates de mantenimiento o versión mínima si existe un viaje activo.
   * `TaxiyaAdBannerWidget` consume exclusivamente `core.get_active_banner` y `core.track_ad_event` (`'impression'` y `'click'`) con respaldo de Google AdMob solo para usuarios `free`. Sin referencias activas a `taxiya.ad_banners` ni a `taxiya-admin` en las apps móviles.
-- Esquema `taxiya` (operación exclusiva de taxis): `localities`, `taxi_companies` (con parseo opcional de `phone` / `whatsapp` / `contact_phone`), `profiles`, `driver_details`, `trips`, `trip_messages`, `ratings`, `driver_badges`, `badge_configs`, `landmarks`, `support_tickets`.
+- Esquema `taxiya` (operación exclusiva de taxis): `localities`, `taxi_companies` (con parseo opcional de `phone` / `whatsapp` / `contact_phone`), `profiles`, `driver_details` (incluyendo `is_street_busy`, `permit_expiry_date`, `license_expiry_date`, `insurance_expiry_date`, `rtv_expiry_date`), `trips`, `trip_messages`, `ratings`, `driver_badges`, `badge_configs`, `landmarks`, `support_tickets`.
   * `trips` columnas e historial auditado verificados: `id, passenger_id, driver_id, locality_id, status (searching, requested, accepted, arriving, in_door, in_progress, waiting, waiting_return, completed, cancelled), origin_address, origin_point, dest_address, dest_point, is_round_trip, wait_minutes, scheduled_for, cancel_reason, cancelled_by, accepted_at, arrived_at, started_at, completed_at, updated_at, created_at, rider_name, rider_phone, trip_needs, event_log`.
   * Aceptación atómica por RPC: `taxiya.claim_trip(p_trip_id, p_driver_id)`.
   * `trip_messages`: `id, trip_id, sender_id, message, created_at`.
@@ -46,7 +46,7 @@ Backend y Base de Datos: Supabase (`jblsngzlpstojzwsdchb`, PostgreSQL + PostGIS 
 
 Mapas, Notificaciones Firebase y Geolocalización:
 - Mapas: Mapbox GL (`mapbox_maps_flutter` sin `scaleBar`/`logo`/`attribution` en móvil). Token y constantes móviles inyectadas con `--dart-define-from-file=../env.local.json`.
-- Notificaciones Push Firebase (proyecto `taxi-ya-78dd0`): `getToken()` / `onTokenRefresh` sobre `core.device_tokens` (`onConflict: 'user_id,app_id,fcm_token'`) y limpieza excluyente del token del dispositivo actual antes de `signOut()`, junto con `flutter_local_notifications` (`22.0.0`) y `audioplayers` (`6.8.1`).
+- Notificaciones Push Firebase (proyecto `taxi-ya-78dd0`): `getToken()` / `onTokenRefresh` sobre `core.device_tokens` (`onConflict: 'user_id,app_id,fcm_token'`) y limpieza excluyente del token del dispositivo actual antes de `signOut()`, junto con `flutter_local_notifications` (`22.0.0`), `audioplayers` (`6.8.1`) y `flutter_tts` (`4.2.5`, con query `TTS_SERVICE` en Android).
 - Configuración Android verificada:
   * Paquetes y SDK Android: `ar.com.taxiya.pasajeros` (solo permisos GPS en primer plano `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`) y `ar.com.taxiya.conductores` (con divulgación previa obligatoria estilo Google Play antes de `ACCESS_BACKGROUND_LOCATION` y pantalla de diagnóstico **"Evitar cierre en segundo plano"** con guía Motorola/Samsung/Xiaomi).
   * Ambos con `minSdk 24`, `compileSdk 37`, Gradle `8.14`, AGP `8.11.1`, Kotlin `2.2.20`, `JavaVersion.VERSION_17`, R8 `isMinifyEnabled = true` + `isShrinkResources = true` + `proguard-rules.pro`.
@@ -56,7 +56,7 @@ Mapas, Notificaciones Firebase y Geolocalización:
   * 24 avatares PNG en `taxiya_core/assets/avatars/` (`conductor_masc_1..8`, `conductor_fem_1..4`, `pasajero_masc_1..6`, `pasajero_fem_1..6`).
   * 30 insignias PNG completas y verificadas (5 categorías × 6 niveles) en `taxiya_core/assets/badges/` (`puntual`, `favorito`, `impecable`, `nocturno`, `veterano` × `1_madera` .. `6_obsidiana`).
 Cuentas de prueba QA en Belén: `chofer@taxiya.com` y `pasajero@taxiya.com` (contraseña `TaxiYa2026!`).
-Persistencia Offline: `hive_flutter` para operar en zonas periféricas con cortes de señal 4G (perfil, legajo, `last_known_gps` permanente para SMS de pánico, `pending_gps`, último viaje activo, historial de viajes completados `passenger_trip_history_*`, cola cronológica de mutaciones/eventos de viaje, banner cacheado de `core`, horas en línea, metas `badge_configs`, niveles conocidos y preferencia `passenger_simple_mode`).
+Persistencia Offline: `hive_flutter` para operar en zonas periféricas con cortes de señal 4G (perfil, legajo, `last_known_gps` permanente para SMS de pánico, `pending_gps`, último viaje activo, historial de viajes completados `passenger_trip_history_*`, cola cronológica de mutaciones/eventos de viaje, banner cacheado de `core`, horas en línea, metas `badge_configs`, niveles conocidos, `passenger_simple_mode`, `driver_tts_enabled` y configuración local privada `driver_taximeter_config`).
 
 4. Identidad Visual (Paleta de Colores)
 Modo Claro (Daylight Mode — contraste reforzado):
@@ -74,7 +74,7 @@ Modo Oscuro (Night Shift Mode):
 - Texto principal: #F1F5F9 | Texto secundario: #94A3B8
 - Estados: Éxito #22C55E | Alerta #FB923C | Error #F87171
 
-5. Funcionalidades Diferenciales por Fase (Fases 1 a 6B Implementadas)
+5. Funcionalidades Diferenciales por Fase (Fases 1 a 6C Implementadas)
 - Prevención de fallos y blindaje de viajes (Fases 3, 4 y 6A):
   * Aceptación atómica exclusivamente por RPC `taxiya.claim_trip(p_trip_id, p_driver_id)`; si otro móvil tomó el pedido milisegundos antes devuelve vacío, avisa `"Este viaje ya fue tomado por otro móvil"` y refresca la lista sin errores.
   * Interpolación GPS cada 3 s (marcador gris tras 15 s sin señal), seguimiento inteligente de cámara (`_followUserLocation` con botón `"Mi ubicación"`), confirmación visual de pin cuando el error GPS supera 20 m.
@@ -89,6 +89,11 @@ Modo Oscuro (Night Shift Mode):
   * Salida de emergencia tras 2 minutos en `searching` (`PassengerSearchFallbackCard`): mantiene la búsqueda activa y muestra contacto directo a agencias registradas en la localidad (`taxiya.taxi_companies` cuando carguen `phone`/`whatsapp`) y atención/soporte TaxiYa sin inventar números.
   * Historial y objetos olvidados (`PassengerTripHistoryScreen`): lista viajes `completed`, habilita **`"Olvidé algo en este auto"`** dentro de las primeras 24 horas (`support_tickets` vinculado a `trip_id` y `locality_id`) con envío directo prellenado al chofer o soporte por WhatsApp.
   * **Modo simple (letra grande)** para adultos mayores (`simpleModeProvider` en Hive, escala de texto 1.25x, botones ampliados vía `TaxiyaTheme.applySimpleMode`, `PassengerSimpleHomeView` con botón superior discreto **Modo normal** y dos botones gigantes: **`"Mandame un taxi a casa"`** y **`"Pedir taxi donde estoy ahora"`**).
+- Herramientas operativas en `TaxiYa Conductores` (Fase 6C):
+  * Estado **"Ocupado (viaje de la calle)"** (`is_street_busy`): el chofer permanece `is_online = true` en `platform-admin` y conserva el conteo de horas trabajadas, pero deja de recibir alertas de pedidos y desaparece del radar de taxis libres en `TaxiYa Pasajeros` (`watchOnlineDrivers`).
+  * Semáforo preventivo de documentación (`DriverDocumentExpiryEvaluator` + `DriverDocumentExpiryBanner`): alerta amarilla a **30 días o menos**, naranja a **15 días o menos** y roja **vencida** (bloqueante para conectarse solo si vence `permit_expiry_date`), con carga/edición directa de fechas para `permit_expiry_date`, `license_expiry_date`, `insurance_expiry_date` y `rtv_expiry_date` desde Legajo y Configuración.
+  * Lectura en voz alta de pedidos entrantes (`flutter_tts` + `DriverTtsService` + interruptor **"Leer pedidos en voz alta"** en `driverTtsEnabledProvider`) anunciando origen, destino, ida y vuelta, necesidades y tercero, junto con botón inferior gigante de ancho completo **"Aceptar viaje"** en `DriverIncomingOrderCard`.
+  * **Taxímetro de referencia** privado y 100% local (`DriverTaximeterScreen` + `driverTaximeterProvider`, tarifas guardadas solo en Hive y nunca enviadas a Supabase ni a `TaxiYa Pasajeros`): medición GPS por cuadras de 100 m + espera, con aviso fijo *"Herramienta referencial de uso interno. Respetá las tarifas oficiales vigentes de tu municipio"*.
 - Motor de viajes, chat y puntos de referencia (Fases 3 y 4): Puntos personales (tope 2 en Gratuito/Sin Publicidad e ilimitados en Premium) y puntos públicos; pedido inmediato, repetir último viaje, reserva programada (30 min antes; tope 1 activa fuera de Premium), ida y vuelta con espera inteligente (umbral 10 min), chat en tiempo real con cierre 15 min post-viaje y compartir viaje por WhatsApp.
 - Sistema de 30 Insignias Progresivas (5 categorías × 6 niveles): `punctual`, `local_fav`, `impeccable`, `night_shift` (00:00–06:00), `veteran` de Madera a Obsidiana con prioridades escalonadas (+2 s / +5 s / +8 s), bordes destacados y acceso temporal a estadísticas zonales.
 - Suscripciones y Publicidad (Fase 5 y migración `core`): Pantalla **Planes y Suscripciones** (`TaxiyaPlansScreen`), Taxistas Favoritos (+10 s de ventaja en Premium), Mapa de calor/zonas y tonos personalizados para Conductores Premium, y banners vía `core.get_active_banner` + `core.track_ad_event` (respaldo AdMob) únicamente para plan `free`.

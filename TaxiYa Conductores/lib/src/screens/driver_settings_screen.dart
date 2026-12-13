@@ -6,10 +6,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 import '../features/battery/driver_background_diagnostic_screen.dart';
+import '../features/documents/driver_document_alerts_banner.dart';
 import '../features/stats/driver_performance_screen.dart';
 import '../features/support/driver_help_screen.dart';
 import '../providers/driver_providers.dart';
 import '../services/driver_location_service.dart';
+import '../services/driver_tts_service.dart';
 import '../services/image_upload_helper.dart';
 
 /// Configuración del chofer: perfil, avatar, tema, notificaciones y privacidad pública.
@@ -31,6 +33,13 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
   bool _initialized = false;
   bool _savingProfile = false;
   bool _uploadingAvatar = false;
+  bool _expiriesSynced = false;
+  bool _savingExpiries = false;
+  DateTime? _permitExpiry;
+  DateTime? _licenseExpiry;
+  DateTime? _insuranceExpiry;
+  DateTime? _rtvExpiry;
+  final DriverTtsService _ttsPreview = DriverTtsService();
   DriverBackgroundHealth _backgroundHealth = const DriverBackgroundHealth(
     hasBackgroundLocation: true,
     ignoringBatteryOptimizations: true,
@@ -63,6 +72,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _phoneCtrl.dispose();
+    unawaited(_ttsPreview.dispose());
     super.dispose();
   }
 
@@ -72,6 +82,85 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
     _nameCtrl.text = profile.fullName ?? '';
     _emailCtrl.text = profile.email ?? '';
     _phoneCtrl.text = profile.phone ?? '';
+  }
+
+  void _syncExpiries(DriverDetails? details) {
+    if (_expiriesSynced || details == null) return;
+    _expiriesSynced = true;
+    _permitExpiry = details.permitExpiryDate;
+    _licenseExpiry = details.licenseExpiryDate;
+    _insuranceExpiry = details.insuranceExpiryDate;
+    _rtvExpiry = details.rtvExpiryDate;
+  }
+
+  Future<void> _pickExpiryDate({
+    required String helpText,
+    required DateTime? current,
+    required ValueChanged<DateTime> onSelected,
+  }) async {
+    final now = DateTime.now();
+    final initial = current ?? now.add(const Duration(days: 180));
+    final first = DateTime(now.year - 2, 1, 1);
+    final last = DateTime(now.year + 10, 12, 31);
+    final safeInitial = initial.isBefore(first)
+        ? first
+        : (initial.isAfter(last) ? last : initial);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: safeInitial,
+      firstDate: first,
+      lastDate: last,
+      helpText: helpText,
+    );
+    if (picked != null && mounted) {
+      setState(() => onSelected(picked));
+    }
+  }
+
+  Future<void> _saveExpiries(Profile profile) async {
+    if (_permitExpiry == null &&
+        _licenseExpiry == null &&
+        _insuranceExpiry == null &&
+        _rtvExpiry == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Elegí al menos una fecha de vencimiento.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _savingExpiries = true);
+    try {
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .updateDriverDocumentExpiries(
+            userId: profile.id,
+            permitExpiryDate: _permitExpiry,
+            licenseExpiryDate: _licenseExpiry,
+            insuranceExpiryDate: _insuranceExpiry,
+            rtvExpiryDate: _rtvExpiry,
+          );
+      ref.invalidate(driverDetailsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Guardamos las fechas de vencimiento.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No pudimos guardar los vencimientos sin señal. Intentá de nuevo.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingExpiries = false);
+    }
   }
 
   Future<void> _saveProfileData(Profile profile) async {
@@ -210,6 +299,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
     final profile = ref.watch(currentProfileProvider).value;
     final details = ref.watch(driverDetailsProvider).value;
     final themeMode = ref.watch(themeModeProvider);
+    final ttsEnabled = ref.watch(driverTtsEnabledProvider);
     final selectedSoundPreset = ref.watch(driverSoundPresetProvider);
     final cache = ref.watch(hiveCacheProvider);
     final colors = context.taxiyaColors;
@@ -222,6 +312,7 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     _syncControllers(profile);
+    _syncExpiries(details);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Configuración')),
@@ -438,6 +529,34 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
                     },
                   ),
                   SwitchListTile(
+                    title: const Text('Leer pedidos en voz alta'),
+                    subtitle: const Text(
+                      'Lee origen, destino y necesidades cuando entra un viaje',
+                    ),
+                    value: ttsEnabled,
+                    onChanged: (bool val) async {
+                      await ref
+                          .read(driverTtsEnabledProvider.notifier)
+                          .setEnabled(val);
+                    },
+                  ),
+                  if (ttsEnabled)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () {
+                            _ttsPreview.speak(
+                              'Nuevo viaje desde Plaza Central hacia Terminal, con equipaje grande',
+                            );
+                          },
+                          icon: const Icon(Icons.record_voice_over_rounded),
+                          label: const Text('Probar lectura en voz alta'),
+                        ),
+                      ),
+                    ),
+                  SwitchListTile(
                     title: const Text('Novedades de TaxiYa'),
                     subtitle: const Text(
                       'Comunicados operativos y mejoras en Catamarca',
@@ -455,6 +574,87 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
                 ],
               ),
             ),
+            if (details != null) ...[
+              const SizedBox(height: 14),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Documentación y vencimientos',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Cargá o actualizá tus fechas para recibir alertas a 30 y 15 días del vencimiento.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      DriverDocumentExpiryBanner(details: details),
+                      const SizedBox(height: 10),
+                      _DocExpiryTile(
+                        label: 'Habilitación municipal',
+                        date: _permitExpiry,
+                        onTap: () => _pickExpiryDate(
+                          helpText: 'Vencimiento de habilitación municipal',
+                          current: _permitExpiry,
+                          onSelected: (DateTime d) => _permitExpiry = d,
+                        ),
+                      ),
+                      _DocExpiryTile(
+                        label: 'Carnet de conducir',
+                        date: _licenseExpiry,
+                        onTap: () => _pickExpiryDate(
+                          helpText: 'Vencimiento del carnet de conducir',
+                          current: _licenseExpiry,
+                          onSelected: (DateTime d) => _licenseExpiry = d,
+                        ),
+                      ),
+                      _DocExpiryTile(
+                        label: 'Seguro del vehículo',
+                        date: _insuranceExpiry,
+                        onTap: () => _pickExpiryDate(
+                          helpText: 'Vencimiento del seguro del auto',
+                          current: _insuranceExpiry,
+                          onSelected: (DateTime d) => _insuranceExpiry = d,
+                        ),
+                      ),
+                      _DocExpiryTile(
+                        label: 'Revisión técnica (RTV)',
+                        date: _rtvExpiry,
+                        onTap: () => _pickExpiryDate(
+                          helpText: 'Vencimiento de RTV / VTV',
+                          current: _rtvExpiry,
+                          onSelected: (DateTime d) => _rtvExpiry = d,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: _savingExpiries
+                            ? null
+                            : () => _saveExpiries(profile),
+                        icon: _savingExpiries
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                ),
+                              )
+                            : const Icon(Icons.event_available_rounded),
+                        label: const Text('Guardar vencimientos'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (details != null) ...[
               const SizedBox(height: 14),
               Card(
@@ -746,6 +946,36 @@ class _DriverSettingsScreenState extends ConsumerState<DriverSettingsScreen>
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DocExpiryTile extends StatelessWidget {
+  const _DocExpiryTile({
+    required this.label,
+    required this.date,
+    required this.onTap,
+  });
+
+  final String label;
+  final DateTime? date;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.taxiyaColors;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(
+        date != null
+            ? 'Vence: ${TaxiyaDateUtils.formatDateAr(date)}'
+            : 'Sin fecha cargada',
+        style: TextStyle(color: colors.textSecondary),
+      ),
+      trailing: const Icon(Icons.edit_calendar_rounded, size: 20),
+      onTap: onTap,
     );
   }
 }

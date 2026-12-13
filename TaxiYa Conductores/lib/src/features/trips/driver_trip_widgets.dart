@@ -133,50 +133,43 @@ class DriverIncomingOrderCard extends StatelessWidget {
               const SizedBox(height: 8),
               _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
             ],
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 54,
-                    child: OutlinedButton(
-                      onPressed: accepting ? null : onDismiss,
-                      child: const Text('Omitir'),
-                    ),
-                  ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: accepting ? null : onDismiss,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: const Text('Omitir'),
+              ),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              height: 64,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.success,
+                  foregroundColor: Colors.white,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: SizedBox(
-                    height: 54,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: colors.success,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: accepting ? null : onAccept,
-                      icon: accepting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.check_rounded),
-                      label: const Text(
-                        'Aceptar viaje',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
+                onPressed: accepting ? null : onAccept,
+                icon: accepting
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
                         ),
-                      ),
-                    ),
+                      )
+                    : const Icon(Icons.check_rounded, size: 26),
+                label: const Text(
+                  'Aceptar viaje',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
                   ),
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -200,6 +193,7 @@ class DriverActiveTripPanel extends StatelessWidget {
     required this.onOpenChat,
     required this.onPanic,
     required this.onCancel,
+    this.onOpenTaximeter,
     this.onCallThirdParty,
     this.onWhatsAppThirdParty,
   });
@@ -215,6 +209,7 @@ class DriverActiveTripPanel extends StatelessWidget {
   final VoidCallback onOpenChat;
   final VoidCallback onPanic;
   final VoidCallback onCancel;
+  final VoidCallback? onOpenTaximeter;
   final VoidCallback? onCallThirdParty;
   final VoidCallback? onWhatsAppThirdParty;
 
@@ -420,6 +415,12 @@ class DriverActiveTripPanel extends StatelessWidget {
                   icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
                   label: const Text('Chat'),
                 ),
+                if (onOpenTaximeter != null)
+                  OutlinedButton.icon(
+                    onPressed: onOpenTaximeter,
+                    icon: const Icon(Icons.speed_rounded, size: 18),
+                    label: const Text('Taxímetro'),
+                  ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: colors.error,
