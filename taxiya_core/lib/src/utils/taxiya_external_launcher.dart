@@ -58,6 +58,14 @@ abstract final class TaxiyaExternalLauncher {
     );
   }
 
+  static Future<bool> openWhatsAppMessage({
+    String? phoneDigits,
+    required String message,
+  }) async {
+    final uri = buildWhatsAppUri(phoneDigits: phoneDigits, message: message);
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   static Future<bool> openWhatsAppSupport({
     required String userId,
     required String roleLabel,

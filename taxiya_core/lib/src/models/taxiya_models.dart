@@ -181,6 +181,8 @@ class TaxiCompany {
     required this.badgeColor,
     required this.logoUrl,
     required this.isActive,
+    this.phone,
+    this.whatsapp,
   });
 
   final String id;
@@ -189,6 +191,15 @@ class TaxiCompany {
   final String badgeColor;
   final String? logoUrl;
   final bool isActive;
+  final String? phone;
+  final String? whatsapp;
+
+  String? get bestWhatsAppDigits {
+    final w = whatsapp?.trim();
+    if (w != null && w.isNotEmpty) return w;
+    final p = phone?.trim();
+    return (p != null && p.isNotEmpty) ? p : null;
+  }
 
   factory TaxiCompany.fromJson(Map<String, dynamic> json) {
     return TaxiCompany(
@@ -198,6 +209,8 @@ class TaxiCompany {
       badgeColor: (json['badge_color'] as String?) ?? '#0284C7',
       logoUrl: json['logo_url'] as String?,
       isActive: (json['is_active'] as bool?) ?? true,
+      phone: _nonEmptyString(json['phone'] ?? json['contact_phone']),
+      whatsapp: _nonEmptyString(json['whatsapp'] ?? json['whatsapp_number']),
     );
   }
 
@@ -208,6 +221,8 @@ class TaxiCompany {
     'badge_color': badgeColor,
     'logo_url': logoUrl,
     'is_active': isActive,
+    'phone': phone,
+    'whatsapp': whatsapp,
   };
 }
 
@@ -507,6 +522,60 @@ DateTime? _parseDate(dynamic raw) {
   return null;
 }
 
+String? _nonEmptyString(dynamic raw) {
+  if (raw == null) return null;
+  final s = raw.toString().trim();
+  return s.isEmpty ? null : s;
+}
+
+/// Etiquetas de necesidades especiales del traslado almacenadas en `taxiya.trips.trip_needs`.
+enum TripNeed {
+  largeLuggage('large_luggage', 'Equipaje grande'),
+  wheelchair('wheelchair', 'Silla de ruedas'),
+  pet('pet', 'Viajo con mascota');
+
+  const TripNeed(this.code, this.labelAr);
+
+  final String code;
+  final String labelAr;
+
+  static TripNeed? fromCode(String? raw) {
+    final clean = raw?.trim();
+    if (clean == null || clean.isEmpty) return null;
+    for (final value in TripNeed.values) {
+      if (value.code == clean) return value;
+    }
+    return null;
+  }
+
+  static List<String> parseCodes(dynamic raw) {
+    if (raw == null) return const <String>[];
+    final items = <String>[];
+    if (raw is List) {
+      for (final item in raw) {
+        final s = item?.toString().trim() ?? '';
+        if (s.isNotEmpty) items.add(s);
+      }
+    } else if (raw is String) {
+      final cleaned = raw.trim();
+      if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+        final inner = cleaned.substring(1, cleaned.length - 1);
+        for (final part in inner.split(',')) {
+          final s = part.replaceAll('"', '').trim();
+          if (s.isNotEmpty) items.add(s);
+        }
+      } else if (cleaned.isNotEmpty) {
+        for (final part in cleaned.split(',')) {
+          final s = part.trim();
+          if (s.isNotEmpty) items.add(s);
+        }
+      }
+    }
+    final seen = <String>{};
+    return items.where((String c) => seen.add(c)).toList();
+  }
+}
+
 /// Estado del ciclo de vida de un viaje en `taxiya.trips`.
 enum TripStatus {
   searching('searching', 'Buscando taxi'),
@@ -668,6 +737,9 @@ class Trip {
     this.arrivedAt,
     this.updatedAt,
     this.eventLog = const <TripEventEntry>[],
+    this.tripNeeds = const <String>[],
+    this.riderName,
+    this.riderPhone,
   });
 
   final String id;
@@ -691,6 +763,37 @@ class Trip {
   final DateTime? arrivedAt;
   final DateTime? updatedAt;
   final List<TripEventEntry> eventLog;
+  final List<String> tripNeeds;
+  final String? riderName;
+  final String? riderPhone;
+
+  List<TripNeed> get parsedTripNeeds =>
+      tripNeeds.map(TripNeed.fromCode).whereType<TripNeed>().toList();
+
+  bool get hasThirdPartyRider =>
+      riderName != null && riderName!.trim().isNotEmpty;
+
+  /// Habilita "Olvidé algo en este auto" en viajes finalizados dentro de las últimas 24 hs.
+  bool isEligibleForLostItemReport([DateTime? now]) {
+    if (status != TripStatus.completed) return false;
+    final ref = (completedAt ?? updatedAt ?? createdAt)?.toLocal();
+    if (ref == null) return false;
+    final diff = (now ?? DateTime.now()).difference(ref);
+    return !diff.isNegative && diff <= const Duration(hours: 24);
+  }
+
+  /// Momento desde el cual comienza a correr la búsqueda activa para el fallback de 2 min.
+  DateTime? get searchingAnchorTime {
+    final scheduled = scheduledFor?.toLocal();
+    final created = createdAt?.toLocal();
+    if (scheduled != null) {
+      final windowStart = scheduled.subtract(const Duration(minutes: 30));
+      if (created == null || windowStart.isAfter(created)) {
+        return windowStart;
+      }
+    }
+    return created;
+  }
 
   /// Determina si el traslado ocurrió o inició dentro del Turno Nocturno (00:00 a 06:00).
   bool get isNightShiftTrip {
@@ -755,6 +858,9 @@ class Trip {
       arrivedAt: _parseDate(json['arrived_at']),
       updatedAt: _parseDate(json['updated_at']),
       eventLog: TripEventEntry.parseList(json['event_log']),
+      tripNeeds: TripNeed.parseCodes(json['trip_needs']),
+      riderName: _nonEmptyString(json['rider_name']),
+      riderPhone: _nonEmptyString(json['rider_phone']),
     );
   }
 
@@ -784,6 +890,9 @@ class Trip {
     'arrived_at': arrivedAt?.toIso8601String(),
     'updated_at': updatedAt?.toIso8601String(),
     'event_log': eventLog.map((e) => e.toJson()).toList(),
+    'trip_needs': tripNeeds,
+    'rider_name': riderName,
+    'rider_phone': riderPhone,
   };
 
   /// Identificadores de choferes favoritos priorizados 10 s antes cuando un pasajero Premium solicita el viaje.
@@ -803,6 +912,9 @@ class Trip {
     DateTime? completedAt,
     DateTime? updatedAt,
     List<TripEventEntry>? eventLog,
+    List<String>? tripNeeds,
+    String? riderName,
+    String? riderPhone,
   }) {
     return Trip(
       id: id,
@@ -828,6 +940,9 @@ class Trip {
       arrivedAt: arrivedAt ?? this.arrivedAt,
       updatedAt: updatedAt ?? this.updatedAt,
       eventLog: eventLog ?? this.eventLog,
+      tripNeeds: tripNeeds ?? this.tripNeeds,
+      riderName: riderName ?? this.riderName,
+      riderPhone: riderPhone ?? this.riderPhone,
     );
   }
 }

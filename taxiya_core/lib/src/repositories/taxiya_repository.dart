@@ -557,10 +557,20 @@ class TaxiyaRepository {
     int? waitMinutes,
     DateTime? scheduledFor,
     List<String> preferredDriverIds = const <String>[],
+    List<String> tripNeeds = const <String>[],
+    String? riderName,
+    String? riderPhone,
   }) async {
     final preferredTag = TaxiyaTripPriorityUtils.encodePreferredDrivers(
       preferredDriverIds,
     );
+    final cleanNeeds = tripNeeds
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final cleanRiderName = riderName?.trim();
+    final cleanRiderPhone = riderPhone?.trim();
     final nowUtc = DateTime.now().toUtc();
     final nowIso = nowUtc.toIso8601String();
     final initialEvent = TripEventEntry(
@@ -584,6 +594,11 @@ class TaxiyaRepository {
       if (scheduledFor != null)
         'scheduled_for': scheduledFor.toUtc().toIso8601String(),
       'cancel_reason': ?preferredTag,
+      'trip_needs': cleanNeeds,
+      if (cleanRiderName != null && cleanRiderName.isNotEmpty)
+        'rider_name': cleanRiderName,
+      if (cleanRiderPhone != null && cleanRiderPhone.isNotEmpty)
+        'rider_phone': cleanRiderPhone,
       'updated_at': nowIso,
       'event_log': <Map<String, dynamic>>[initialEvent.toJson()],
     };
@@ -621,6 +636,9 @@ class TaxiyaRepository {
       destAddress: destLabel,
       destPoint: previousTrip.originPoint,
       isRoundTrip: false,
+      tripNeeds: previousTrip.tripNeeds,
+      riderName: previousTrip.riderName,
+      riderPhone: previousTrip.riderPhone,
     );
     await _cache.savePendingReturnBaseTrip(null);
     return trip;
@@ -666,6 +684,29 @@ class TaxiyaRepository {
       return trip;
     } catch (_) {
       return _cache.loadLastCompletedTrip();
+    }
+  }
+
+  /// Lista los viajes completados del pasajero con respaldo offline en Hive.
+  Future<List<Trip>> fetchPassengerCompletedTrips(
+    String passengerId, {
+    int limit = 30,
+  }) async {
+    try {
+      final rows = await _client
+          .from('trips')
+          .select()
+          .eq('passenger_id', passengerId)
+          .eq('status', TripStatus.completed.dbValue)
+          .order('completed_at', ascending: false)
+          .limit(limit);
+      final list = (rows as List<dynamic>)
+          .map((e) => Trip.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      await _cache.savePassengerTripHistory(passengerId, list);
+      return list;
+    } catch (_) {
+      return _cache.loadPassengerTripHistory(passengerId);
     }
   }
 

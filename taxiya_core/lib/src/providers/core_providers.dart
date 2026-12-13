@@ -136,3 +136,20 @@ final driverSoundPresetProvider =
     NotifierProvider<DriverSoundPresetNotifier, DriverOrderSoundPreset>(
       DriverSoundPresetNotifier.new,
     );
+
+/// Modo simple (letra grande) para adultos mayores, persistido en Hive.
+class SimpleModeNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    return ref.watch(hiveCacheProvider).simpleMode;
+  }
+
+  Future<void> setSimpleMode(bool enabled) async {
+    state = enabled;
+    await ref.read(hiveCacheProvider).setSimpleMode(enabled);
+  }
+}
+
+final simpleModeProvider = NotifierProvider<SimpleModeNotifier, bool>(
+  SimpleModeNotifier.new,
+);

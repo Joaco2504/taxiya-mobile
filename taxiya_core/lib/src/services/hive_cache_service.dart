@@ -98,6 +98,11 @@ class HiveCacheService {
   Future<void> setNotifyPromos(bool value) =>
       _settingsBox.put('notify_promos', value);
 
+  bool get simpleMode =>
+      (_settingsBox.get('passenger_simple_mode') as bool?) ?? false;
+  Future<void> setSimpleMode(bool value) =>
+      _settingsBox.put('passenger_simple_mode', value);
+
   String? get driverMobileUnit =>
       _settingsBox.get('driver_mobile_unit') as String?;
   Future<void> setDriverMobileUnit(String? value) async {
@@ -185,6 +190,27 @@ class HiveCacheService {
       return Trip.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> savePassengerTripHistory(
+    String passengerId,
+    List<Trip> trips,
+  ) async {
+    final encoded = jsonEncode(trips.map((e) => e.toCacheJson()).toList());
+    await _coreBox.put('passenger_trip_history_$passengerId', encoded);
+  }
+
+  List<Trip> loadPassengerTripHistory(String passengerId) {
+    final raw = _coreBox.get('passenger_trip_history_$passengerId') as String?;
+    if (raw == null || raw.isEmpty) return const <Trip>[];
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .map((e) => Trip.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return const <Trip>[];
     }
   }
 

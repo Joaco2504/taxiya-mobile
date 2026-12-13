@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
+import '../features/simple_mode/passenger_simple_home_view.dart';
 import '../features/support/passenger_help_screen.dart';
 import '../features/trips/passenger_active_trip_card.dart';
+import '../features/trips/passenger_trip_history_screen.dart';
 import '../features/trips/passenger_trip_modals.dart';
 import '../places/place_picker_sheet.dart';
 import '../providers/passenger_providers.dart';
@@ -75,7 +77,16 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
   bool _isRoundTrip = false;
   int _waitMinutes = 10;
   DateTime? _scheduledFor;
+  final Set<TripNeed> _selectedNeeds = <TripNeed>{};
+  bool _forAnotherPerson = false;
+  final TextEditingController _riderNameCtrl = TextEditingController();
+  final TextEditingController _riderPhoneCtrl = TextEditingController();
   bool _submittingTrip = false;
+
+  Timer? _searchFallbackTimer;
+  bool _searchFallbackReached = false;
+  String? _searchTrackedTripId;
+  DateTime? _searchLocalStartAt;
 
   DriverPublicSummary? _assignedDriverSummary;
   String? _loadedDriverIdForSummary;
@@ -104,6 +115,10 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
       const Duration(seconds: 15),
       (_) => _checkScheduledDispatchWindow(),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncSearchFallbackTimer(ref.read(activePassengerTripProvider).value);
+    });
   }
 
   @override
@@ -125,6 +140,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     _interpolationTimer?.cancel();
     _staleCheckTimer?.cancel();
     _scheduledWatchTimer?.cancel();
+    _searchFallbackTimer?.cancel();
+    _riderNameCtrl.dispose();
+    _riderPhoneCtrl.dispose();
     unawaited(_sound.dispose());
     super.dispose();
   }
@@ -565,6 +583,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     if (trip == null || trip.scheduledFor == null || !trip.status.isSearching) {
       return;
     }
+    if (!trip.isScheduledStillDormant()) {
+      _syncSearchFallbackTimer(trip);
+    }
     if (!trip.isScheduledStillDormant() &&
         _notifiedScheduledTripId != trip.id) {
       _notifiedScheduledTripId = trip.id;
@@ -580,6 +601,63 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
           ),
         );
       }
+    }
+  }
+
+  void _syncSearchFallbackTimer(Trip? trip) {
+    if (trip == null ||
+        !trip.status.isSearching ||
+        trip.isScheduledStillDormant()) {
+      _searchFallbackTimer?.cancel();
+      _searchFallbackTimer = null;
+      if (_searchTrackedTripId != null || _searchFallbackReached) {
+        if (mounted) {
+          setState(() {
+            _searchTrackedTripId = null;
+            _searchLocalStartAt = null;
+            _searchFallbackReached = false;
+          });
+        } else {
+          _searchTrackedTripId = null;
+          _searchLocalStartAt = null;
+          _searchFallbackReached = false;
+        }
+      }
+      return;
+    }
+
+    if (_searchTrackedTripId != trip.id) {
+      _searchTrackedTripId = trip.id;
+      _searchLocalStartAt = trip.searchingAnchorTime ?? DateTime.now();
+      _searchFallbackReached = false;
+      _searchFallbackTimer?.cancel();
+      _searchFallbackTimer = null;
+    }
+
+    final anchor = _searchLocalStartAt ?? DateTime.now();
+    final elapsed = DateTime.now().difference(anchor);
+    const threshold = Duration(seconds: 120);
+    if (elapsed >= threshold) {
+      _searchFallbackTimer?.cancel();
+      _searchFallbackTimer = null;
+      if (!_searchFallbackReached && mounted) {
+        setState(() => _searchFallbackReached = true);
+      }
+      return;
+    }
+
+    if (_searchFallbackTimer == null || !_searchFallbackTimer!.isActive) {
+      final remaining = threshold - elapsed;
+      _searchFallbackTimer = Timer(remaining, () {
+        if (!mounted) return;
+        final current = ref.read(activePassengerTripProvider).value;
+        if (current != null &&
+            current.id == trip.id &&
+            current.status.isSearching &&
+            !current.isScheduledStillDormant()) {
+          setState(() => _searchFallbackReached = true);
+        }
+      });
     }
   }
 
@@ -642,6 +720,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
   }
 
   Future<void> _handleTripChange(Trip? prev, Trip? next) async {
+    _syncSearchFallbackTimer(next);
     if (next == null) {
       if (mounted && _assignedDriverSummary != null) {
         setState(() {
@@ -695,6 +774,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
         !_handledTerminalTripIds.contains(next.id)) {
       _handledTerminalTripIds.add(next.id);
       ref.invalidate(lastCompletedTripProvider);
+      ref.invalidate(passengerCompletedTripsProvider);
 
       if (next.isRoundTrip &&
           (next.waitMinutes ?? 0) > 10 &&
@@ -839,7 +919,132 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     setState(() => _scheduledFor = picked);
   }
 
-  Future<void> _requestTrip({Trip? repeatTemplate}) async {
+  Future<void> _configureHomeLandmarkSimple() async {
+    final localityId = widget.profile.localityId ?? _currentLocality()?.id;
+    if (localityId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Elegí tu localidad en Configuración.')),
+      );
+      return;
+    }
+
+    final landmarks =
+        ref.read(passengerLandmarksProvider).value ?? const <Landmark>[];
+    final personalCount = landmarks
+        .where((Landmark l) => !l.isPublic && l.createdBy == widget.profile.id)
+        .length;
+    if (!widget.profile.isPremium && personalCount >= 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Ya tenés 2 lugares personales en el Plan Gratuito. Borrá uno o usá Plan Premium.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final ctrl = TextEditingController(text: 'Casa');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) {
+        return AlertDialog(
+          title: const Text('Guardar tu casa'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Parate en la puerta de tu casa con el GPS encendido y tocá Guardar.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del lugar',
+                  hintText: 'Ej: Casa frente a la plaza',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Guardar ubicación'),
+            ),
+          ],
+        );
+      },
+    );
+
+    final label = ctrl.text.trim();
+    ctrl.dispose();
+    if (confirmed != true || !mounted) return;
+    if (label.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Escribí un nombre como Casa.')),
+      );
+      return;
+    }
+
+    final fixRes = await PassengerLocationService.getCurrentFix();
+    if (!mounted) return;
+    if (fixRes.fix == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            fixRes.errorMessage ??
+                'No pudimos leer tu GPS. Encendelo e intentá de nuevo.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    try {
+      await ref
+          .read(taxiyaRepositoryProvider)
+          .createLandmark(
+            localityId: localityId,
+            name: label,
+            category: 'Casa',
+            location: fixRes.fix!.point,
+            isPublic: false,
+            createdBy: widget.profile.id,
+          );
+      ref.invalidate(passengerLandmarksProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Listo, guardamos tu casa. Ahora tocá Mandame un taxi a casa.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No pudimos guardar tu casa sin conexión. Probá de nuevo cuando vuelva la señal.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _requestTrip({
+    Trip? repeatTemplate,
+    bool forceGpsSimple = false,
+    Landmark? simpleDestHome,
+  }) async {
     if (_submittingTrip) return;
     final localityId = widget.profile.localityId ?? _currentLocality()?.id;
     if (localityId == null) {
@@ -849,10 +1054,33 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
       return;
     }
 
-    var originAddress = repeatTemplate?.originAddress ?? _origin?.label;
-    var originPoint = repeatTemplate?.originPoint ?? _origin?.point;
-    final destAddress = repeatTemplate?.destAddress ?? _destination?.label;
-    final destPoint = repeatTemplate?.destPoint ?? _destination?.point;
+    if (repeatTemplate == null && !forceGpsSimple && _forAnotherPerson) {
+      final cleanName = _riderNameCtrl.text.trim();
+      final cleanDigits = _riderPhoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+      if (cleanName.length < 2 || cleanDigits.length < 7) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Ingresá el nombre y el celular de quien va a viajar.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
+    var originAddress = forceGpsSimple
+        ? null
+        : (repeatTemplate?.originAddress ?? _origin?.label);
+    var originPoint = forceGpsSimple
+        ? null
+        : (repeatTemplate?.originPoint ?? _origin?.point);
+    final destAddress = forceGpsSimple
+        ? (simpleDestHome?.name ?? 'A indicar al chofer al subir')
+        : (repeatTemplate?.destAddress ?? _destination?.label);
+    final destPoint = forceGpsSimple
+        ? simpleDestHome?.location
+        : (repeatTemplate?.destPoint ?? _destination?.point);
 
     if (originPoint == null) {
       final fixRes = await PassengerLocationService.getCurrentFix();
@@ -880,7 +1108,9 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Ajustar en el mapa'),
+                child: Text(
+                  forceGpsSimple ? 'Cancelar' : 'Ajustar en el mapa',
+                ),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(true),
@@ -891,20 +1121,24 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
         );
         if (!mounted) return;
         if (ok != true) {
-          setState(() => _pickingMapPinForOrigin = true);
+          if (!forceGpsSimple) {
+            setState(() => _pickingMapPinForOrigin = true);
+          }
           return;
         }
       }
       originPoint = fix.point;
       originAddress = 'Mi ubicación actual';
-      setState(() {
-        _origin = SelectedRoutePlace(
-          label: originAddress!,
-          point: originPoint!,
-          sourceType: 'gps',
-        );
-      });
-      await _syncRouteMarkers();
+      if (!forceGpsSimple) {
+        setState(() {
+          _origin = SelectedRoutePlace(
+            label: originAddress!,
+            point: originPoint!,
+            sourceType: 'gps',
+          );
+        });
+        await _syncRouteMarkers();
+      }
     }
 
     setState(() => _submittingTrip = true);
@@ -915,6 +1149,22 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
         final favs = await repo.fetchFavoriteDrivers(widget.profile.id);
         preferredIds = favs.map((e) => e.driverId).toList();
       }
+      final needsCodes = repeatTemplate != null
+          ? repeatTemplate.tripNeeds
+          : (forceGpsSimple
+                ? const <String>[]
+                : _selectedNeeds.map((TripNeed e) => e.code).toList());
+      final riderName = repeatTemplate != null
+          ? repeatTemplate.riderName
+          : (!forceGpsSimple && _forAnotherPerson
+                ? _riderNameCtrl.text.trim()
+                : null);
+      final riderPhone = repeatTemplate != null
+          ? repeatTemplate.riderPhone
+          : (!forceGpsSimple && _forAnotherPerson
+                ? _riderPhoneCtrl.text.trim()
+                : null);
+
       await repo.createTrip(
         passengerId: widget.profile.id,
         localityId: localityId,
@@ -922,15 +1172,29 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
         originPoint: originPoint,
         destAddress: destAddress,
         destPoint: destPoint,
-        isRoundTrip: repeatTemplate?.isRoundTrip ?? _isRoundTrip,
-        waitMinutes: (repeatTemplate?.isRoundTrip ?? _isRoundTrip)
+        isRoundTrip: forceGpsSimple
+            ? false
+            : (repeatTemplate?.isRoundTrip ?? _isRoundTrip),
+        waitMinutes: !forceGpsSimple &&
+                (repeatTemplate?.isRoundTrip ?? _isRoundTrip)
             ? (repeatTemplate?.waitMinutes ?? _waitMinutes)
             : null,
-        scheduledFor: repeatTemplate == null ? _scheduledFor : null,
+        scheduledFor: !forceGpsSimple && repeatTemplate == null
+            ? _scheduledFor
+            : null,
         preferredDriverIds: preferredIds,
+        tripNeeds: needsCodes,
+        riderName: riderName,
+        riderPhone: riderPhone,
       );
       if (mounted) {
-        setState(() => _scheduledFor = null);
+        setState(() {
+          _scheduledFor = null;
+          _selectedNeeds.clear();
+          _forAnotherPerson = false;
+          _riderNameCtrl.clear();
+          _riderPhoneCtrl.clear();
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Pedido enviado. Buscando un taxi habilitado.'),
@@ -1069,6 +1333,78 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     );
   }
 
+  void _openTripChat(Trip trip) {
+    showTaxiyaTripChatSheet(
+      context: context,
+      tripId: trip.id,
+      currentUserId: widget.profile.id,
+      counterpartName: _assignedDriverSummary?.displayName ?? 'Tu chofer',
+      counterpartPhone: _assignedDriverSummary?.phone,
+      quickReplies: const <String>[
+        'Ya salgo',
+        'Estoy en la esquina',
+        'Voy con equipaje',
+        'Ya te veo',
+      ],
+    );
+  }
+
+  Future<void> _shareActiveTripWhatsApp(Trip trip) async {
+    final ok = await TaxiyaExternalLauncher.shareTripOnWhatsApp(
+      originAddress: trip.originAddress ?? 'Punto marcado',
+      destinationAddress: trip.destAddress,
+      driverName: _assignedDriverSummary?.displayName,
+      vehicleSummary: _assignedDriverSummary?.vehicleDescription,
+      plateLabel: _assignedDriverSummary?.visiblePlateLabel,
+      permitLabel: _assignedDriverSummary?.visiblePermitLabel,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No pudimos abrir WhatsApp para compartir.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleAssignedDriverFavorite() async {
+    if (!widget.profile.isPremium) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const TaxiyaPlansScreen(role: TaxiyaRole.passenger),
+        ),
+      );
+      return;
+    }
+    final summary = _assignedDriverSummary;
+    if (summary == null) return;
+    final added = await ref
+        .read(taxiyaRepositoryProvider)
+        .toggleFavoriteDriver(
+          passengerId: widget.profile.id,
+          driver: FavoriteDriverEntry(
+            driverId: summary.driverId,
+            fullName: summary.displayName,
+            vehicleLabel: summary.vehicleDescription,
+            plateNumber: summary.visiblePlateLabel,
+            companyName: summary.companyName,
+            avatarUrl: summary.avatarUrl,
+          ),
+        );
+    ref.invalidate(favoriteDriversProvider(widget.profile.id));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added
+                ? '${summary.displayName} quedó en Taxistas Favoritos.'
+                : 'Quitaste a ${summary.displayName} de favoritos.',
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<List<OnlineDriverView>>>(
@@ -1113,6 +1449,12 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
     final hasActiveTrip = activeTrip != null && !activeTrip.status.isTerminal;
     final lastCompletedTrip = ref.watch(lastCompletedTripProvider).value;
     final pendingReturnBase = ref.watch(pendingReturnTripProvider);
+    final simpleMode = ref.watch(simpleModeProvider);
+    final landmarks =
+        ref.watch(passengerLandmarksProvider).value ?? const <Landmark>[];
+    final homeLandmark = findHomeLandmark(landmarks, widget.profile.id);
+    final allCompanies =
+        ref.watch(taxiCompaniesProvider).value ?? const <TaxiCompany>[];
     final favoriteDrivers = widget.profile.isPremium
         ? (ref.watch(favoriteDriversProvider(widget.profile.id)).value ??
               const <FavoriteDriverEntry>[])
@@ -1123,11 +1465,78 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
           (e) => e.driverId == _assignedDriverSummary!.driverId,
         );
     final locality = _currentLocality();
+    final localityCompanies = allCompanies
+        .where(
+          (TaxiCompany c) =>
+              c.isActive && (locality == null || c.localityId == locality.id),
+        )
+        .toList();
     final center = locality?.center ?? CatamarcaDefaults.belen;
     final colors = context.taxiyaColors;
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isNightShift = TaxiyaDateUtils.isNightShift();
+
+    if (simpleMode) {
+      return PassengerSimpleHomeView(
+        profile: widget.profile,
+        locality: locality,
+        onlineDriversCount: drivers.length,
+        activeTrip: activeTrip,
+        assignedDriverSummary: _assignedDriverSummary,
+        homeLandmark: homeLandmark,
+        pendingReturnBase: pendingReturnBase,
+        submittingTrip: _submittingTrip,
+        showNoDriverFallback: _searchFallbackReached,
+        localityCompanies: localityCompanies,
+        isFavoriteDriver: isAssignedDriverFavorite,
+        onToggleFavoriteDriver: _assignedDriverSummary == null
+            ? null
+            : _toggleAssignedDriverFavorite,
+        onExitSimpleMode: () {
+          ref.read(simpleModeProvider.notifier).setSimpleMode(false);
+        },
+        onRequestHomeTrip: (Landmark home) =>
+            _requestTrip(forceGpsSimple: true, simpleDestHome: home),
+        onConfigureHomeLandmark: _configureHomeLandmarkSimple,
+        onRequestHereTrip: () => _requestTrip(forceGpsSimple: true),
+        onRequestPriorityReturn: _requestPriorityReturnTrip,
+        onOpenHistory: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => PassengerTripHistoryScreen(
+                profile: widget.profile,
+                localityName: locality?.name ?? 'Catamarca',
+              ),
+            ),
+          );
+        },
+        onOpenSettings: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const PassengerSettingsScreen(),
+            ),
+          );
+        },
+        onOpenHelp: () {
+          openPassengerHelpScreen(
+            context: context,
+            profile: widget.profile,
+            localityName: locality?.name ?? 'Catamarca',
+            activeTripId: hasActiveTrip ? activeTrip.id : null,
+          );
+        },
+        onOpenChat: hasActiveTrip ? () => _openTripChat(activeTrip) : () {},
+        onShareWhatsApp: hasActiveTrip
+            ? () => _shareActiveTripWhatsApp(activeTrip)
+            : () {},
+        onPanic: hasActiveTrip ? () => _handlePanic(activeTrip) : () {},
+        onCancelTrip: hasActiveTrip
+            ? () => _cancelActiveTrip(activeTrip)
+            : () {},
+        onInspectCarPhoto: _showCarPhotoPreview,
+      );
+    }
 
     return Scaffold(
       drawer: Drawer(
@@ -1203,6 +1612,22 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                   showPassengerFavoriteDriversSheet(
                     context: context,
                     passengerProfile: widget.profile,
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.history_rounded),
+                title: const Text('Historial de viajes'),
+                subtitle: const Text('Objetos olvidados y recorridos'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PassengerTripHistoryScreen(
+                        profile: widget.profile,
+                        localityName: locality?.name ?? 'Catamarca',
+                      ),
+                    ),
                   );
                 },
               ),
@@ -1520,88 +1945,21 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                         isFavoriteDriver: isAssignedDriverFavorite,
                         onToggleFavoriteDriver: _assignedDriverSummary == null
                             ? null
-                            : () async {
-                                if (!widget.profile.isPremium) {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => const TaxiyaPlansScreen(
-                                        role: TaxiyaRole.passenger,
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                final summary = _assignedDriverSummary!;
-                                final added = await ref
-                                    .read(taxiyaRepositoryProvider)
-                                    .toggleFavoriteDriver(
-                                      passengerId: widget.profile.id,
-                                      driver: FavoriteDriverEntry(
-                                        driverId: summary.driverId,
-                                        fullName: summary.displayName,
-                                        vehicleLabel:
-                                            summary.vehicleDescription,
-                                        plateNumber: summary.visiblePlateLabel,
-                                        companyName: summary.companyName,
-                                        avatarUrl: summary.avatarUrl,
-                                      ),
-                                    );
-                                ref.invalidate(
-                                  favoriteDriversProvider(widget.profile.id),
-                                );
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        added
-                                            ? '${summary.displayName} quedó en Taxistas Favoritos.'
-                                            : 'Quitaste a ${summary.displayName} de favoritos.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                        onOpenChat: () {
-                          showTaxiyaTripChatSheet(
+                            : _toggleAssignedDriverFavorite,
+                        showNoDriverFallback: _searchFallbackReached,
+                        localityCompanies: localityCompanies,
+                        localityName: locality?.name ?? 'Catamarca',
+                        onOpenSupportHelp: () {
+                          openPassengerHelpScreen(
                             context: context,
-                            tripId: activeTrip.id,
-                            currentUserId: widget.profile.id,
-                            counterpartName:
-                                _assignedDriverSummary?.displayName ??
-                                'Tu chofer',
-                            counterpartPhone: _assignedDriverSummary?.phone,
-                            quickReplies: const <String>[
-                              'Ya salgo',
-                              'Estoy en la esquina',
-                              'Voy con equipaje',
-                              'Ya te veo',
-                            ],
+                            profile: widget.profile,
+                            localityName: locality?.name ?? 'Catamarca',
+                            activeTripId: activeTrip.id,
                           );
                         },
-                        onShareWhatsApp: () async {
-                          final ok =
-                              await TaxiyaExternalLauncher.shareTripOnWhatsApp(
-                                originAddress:
-                                    activeTrip.originAddress ?? 'Punto marcado',
-                                destinationAddress: activeTrip.destAddress,
-                                driverName: _assignedDriverSummary?.displayName,
-                                vehicleSummary:
-                                    _assignedDriverSummary?.vehicleDescription,
-                                plateLabel:
-                                    _assignedDriverSummary?.visiblePlateLabel,
-                                permitLabel:
-                                    _assignedDriverSummary?.visiblePermitLabel,
-                              );
-                          if (!ok && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'No pudimos abrir WhatsApp para compartir.',
-                                ),
-                              ),
-                            );
-                          }
-                        },
+                        onOpenChat: () => _openTripChat(activeTrip),
+                        onShareWhatsApp: () =>
+                            _shareActiveTripWhatsApp(activeTrip),
                         onPanic: () => _handlePanic(activeTrip),
                         onCancelTrip: () => _cancelActiveTrip(activeTrip),
                         onInspectCarPhoto: _showCarPhotoPreview,
@@ -1609,12 +1967,17 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                     else
                       Card(
                         elevation: 4,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight:
+                                MediaQuery.of(context).size.height * 0.62,
+                          ),
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
                               if (lastCompletedTrip != null) ...[
                                 Row(
                                   children: [
@@ -1862,6 +2225,87 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                                 ),
                               ],
                               const SizedBox(height: 10),
+                              Text(
+                                'Necesidades del viaje (opcional)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: TripNeed.values.map((TripNeed need) {
+                                  final icon = switch (need) {
+                                    TripNeed.largeLuggage =>
+                                      Icons.luggage_rounded,
+                                    TripNeed.wheelchair =>
+                                      Icons.accessible_rounded,
+                                    TripNeed.pet => Icons.pets_rounded,
+                                  };
+                                  return FilterChip(
+                                    selected: _selectedNeeds.contains(need),
+                                    avatar: Icon(icon, size: 16),
+                                    label: Text(need.labelAr),
+                                    onSelected: (bool sel) {
+                                      setState(() {
+                                        if (sel) {
+                                          _selectedNeeds.add(need);
+                                        } else {
+                                          _selectedNeeds.remove(need);
+                                        }
+                                      });
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                              const SizedBox(height: 6),
+                              SwitchListTile.adaptive(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: const Text(
+                                  '¿Viaja otra persona?',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  'Le pasamos el nombre y celular directo al chofer.',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                                value: _forAnotherPerson,
+                                onChanged: (bool val) {
+                                  setState(() => _forAnotherPerson = val);
+                                },
+                              ),
+                              if (_forAnotherPerson) ...[
+                                const SizedBox(height: 6),
+                                TextField(
+                                  controller: _riderNameCtrl,
+                                  textCapitalization:
+                                      TextCapitalization.words,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Nombre de quien viaja',
+                                    hintText: 'Ej: María López',
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                TextField(
+                                  controller: _riderPhoneCtrl,
+                                  keyboardType: TextInputType.phone,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Celular de quien viaja',
+                                    hintText: 'Con característica, sin 0 ni 15',
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 10),
                               SizedBox(
                                 height: 52,
                                 child: FilledButton.icon(
@@ -1896,6 +2340,7 @@ class _PassengerHomeScreenState extends ConsumerState<PassengerHomeScreen> {
                           ),
                         ),
                       ),
+                    ),
                     if (widget.profile.showsAds &&
                         (!hasActiveTrip || activeTrip.status.isSearching)) ...[
                       const SizedBox(height: 8),

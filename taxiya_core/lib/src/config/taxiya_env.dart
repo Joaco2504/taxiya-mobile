@@ -21,6 +21,10 @@ abstract final class TaxiyaEnv {
     'TAXIYA_SUPPORT_WHATSAPP',
     defaultValue: '',
   );
+  static const String localSupportPhone = String.fromEnvironment(
+    'TAXIYA_SUPPORT_PHONE',
+    defaultValue: '',
+  );
   static const String revenueCatAndroidApiKey = String.fromEnvironment(
     'REVENUECAT_ANDROID_API_KEY',
     defaultValue: '',

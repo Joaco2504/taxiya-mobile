@@ -83,6 +83,17 @@ final lastCompletedTripProvider = FutureProvider.autoDispose<Trip?>((Ref ref) {
       .fetchLastCompletedPassengerTrip(profile.id);
 });
 
+/// Historial reciente de viajes completados del pasajero.
+final passengerCompletedTripsProvider = FutureProvider.autoDispose<List<Trip>>((
+  Ref ref,
+) {
+  final profile = ref.watch(currentProfileProvider).value;
+  if (profile == null) return const <Trip>[];
+  return ref
+      .watch(taxiyaRepositoryProvider)
+      .fetchPassengerCompletedTrips(profile.id);
+});
+
 /// Base del viaje de ida y vuelta liberado (>10 min) esperando botón "Ya estoy listo para volver".
 class PendingReturnTripNotifier extends Notifier<Trip?> {
   @override

@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:taxiya_core/taxiya_core.dart';
 
 import '../features/support/passenger_help_screen.dart';
+import '../features/trips/passenger_trip_history_screen.dart';
 import '../features/trips/passenger_trip_modals.dart';
 import '../services/passenger_image_helper.dart';
 
@@ -164,6 +165,7 @@ class _PassengerSettingsScreenState
     final localities =
         ref.watch(localitiesProvider).value ?? const <Locality>[];
     final themeMode = ref.watch(themeModeProvider);
+    final simpleMode = ref.watch(simpleModeProvider);
     final cache = ref.watch(hiveCacheProvider);
     final colors = context.taxiyaColors;
 
@@ -392,7 +394,62 @@ class _PassengerSettingsScreenState
                       passengerProfile: profile,
                     ),
                   ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(
+                      Icons.history_rounded,
+                      color: Theme.of(context).colorScheme.secondary,
+                    ),
+                    title: const Text(
+                      'Historial de viajes',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      'Mirá tus traslados y reportá objetos olvidados (24 hs)',
+                      style: TextStyle(color: colors.textSecondary),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      var locName = 'Catamarca';
+                      for (final l in localities) {
+                        if (l.id == profile.localityId) {
+                          locName = l.name;
+                          break;
+                        }
+                      }
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PassengerTripHistoryScreen(
+                            profile: profile,
+                            localityName: locName,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Card(
+              child: SwitchListTile(
+                secondary: Icon(
+                  Icons.accessibility_new_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: const Text(
+                  'Modo simple (letra grande)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Agrandá letras y botones y usá una pantalla limpia con dos botones gigantes.',
+                ),
+                value: simpleMode,
+                onChanged: (bool val) async {
+                  await ref
+                      .read(simpleModeProvider.notifier)
+                      .setSimpleMode(val);
+                },
               ),
             ),
             const SizedBox(height: 14),

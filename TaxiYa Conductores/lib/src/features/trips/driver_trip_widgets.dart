@@ -125,6 +125,14 @@ class DriverIncomingOrderCard extends StatelessWidget {
                 ),
               ),
             ],
+            if (trip.hasThirdPartyRider) ...[
+              const SizedBox(height: 8),
+              _ThirdPartyNoticeChip(riderName: trip.riderName!.trim()),
+            ],
+            if (trip.parsedTripNeeds.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
+            ],
             const SizedBox(height: 14),
             Row(
               children: [
@@ -192,6 +200,8 @@ class DriverActiveTripPanel extends StatelessWidget {
     required this.onOpenChat,
     required this.onPanic,
     required this.onCancel,
+    this.onCallThirdParty,
+    this.onWhatsAppThirdParty,
   });
 
   final Trip trip;
@@ -205,6 +215,8 @@ class DriverActiveTripPanel extends StatelessWidget {
   final VoidCallback onOpenChat;
   final VoidCallback onPanic;
   final VoidCallback onCancel;
+  final VoidCallback? onCallThirdParty;
+  final VoidCallback? onWhatsAppThirdParty;
 
   double? _distanceToOrigin() {
     if (driverLocation == null || trip.originPoint == null) return null;
@@ -321,6 +333,20 @@ class DriverActiveTripPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13, color: colors.textSecondary),
               ),
+            if (trip.parsedTripNeeds.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
+            ],
+            if (trip.hasThirdPartyRider) ...[
+              const SizedBox(height: 10),
+              _ThirdPartyActiveBox(
+                riderName: trip.riderName!.trim(),
+                riderPhone: trip.riderPhone?.trim(),
+                requesterName: passengerProfile?.fullName?.trim(),
+                onCallThirdParty: onCallThirdParty,
+                onWhatsAppThirdParty: onWhatsAppThirdParty,
+              ),
+            ],
             if (nearDoor) ...[
               const SizedBox(height: 8),
               Container(
@@ -485,6 +511,224 @@ class DriverActiveTripPanel extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _TripNeedsBadgesRow extends StatelessWidget {
+  const _TripNeedsBadgesRow({required this.needs});
+
+  final List<TripNeed> needs;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: needs.map((TripNeed need) {
+        final icon = switch (need) {
+          TripNeed.largeLuggage => Icons.luggage_rounded,
+          TripNeed.wheelchair => Icons.accessible_rounded,
+          TripNeed.pet => Icons.pets_rounded,
+        };
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: scheme.primary.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: scheme.primary.withValues(alpha: 0.55),
+              width: 1.2,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: scheme.onSurface),
+              const SizedBox(width: 5),
+              Text(
+                need.labelAr,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+class _ThirdPartyNoticeChip extends StatelessWidget {
+  const _ThirdPartyNoticeChip({required this.riderName});
+
+  final String riderName;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.secondary.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.secondary.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.person_pin_circle_outlined,
+            size: 17,
+            color: scheme.secondary,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Pasajero tercero: $riderName',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: scheme.secondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ThirdPartyActiveBox extends StatelessWidget {
+  const _ThirdPartyActiveBox({
+    required this.riderName,
+    this.riderPhone,
+    this.requesterName,
+    this.onCallThirdParty,
+    this.onWhatsAppThirdParty,
+  });
+
+  final String riderName;
+  final String? riderPhone;
+  final String? requesterName;
+  final VoidCallback? onCallThirdParty;
+  final VoidCallback? onWhatsAppThirdParty;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+    final hasPhone = riderPhone != null && riderPhone!.isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.secondary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: scheme.secondary.withValues(alpha: 0.5),
+          width: 1.4,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.person_pin_circle_rounded,
+                size: 18,
+                color: scheme.secondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Pasajero tercero: $riderName',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.secondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            requesterName != null && requesterName!.isNotEmpty
+                ? 'Pedido por $requesterName. Usá Chat para hablar con quien pidió el auto o contactá a quien espera en la esquina:'
+                : 'Usá Chat para hablar con quien pidió el auto o contactá directo a quien espera en la esquina:',
+            style: TextStyle(fontSize: 12, color: colors.textSecondary),
+          ),
+          if (hasPhone) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () async {
+                    if (onCallThirdParty != null) {
+                      onCallThirdParty!();
+                      return;
+                    }
+                    final ok = await TaxiyaExternalLauncher.openPhoneDialer(
+                      riderPhone,
+                    );
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No pudimos abrir el marcador.'),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.call_rounded, size: 16),
+                  label: const Text('Llamar'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () async {
+                    if (onWhatsAppThirdParty != null) {
+                      onWhatsAppThirdParty!();
+                      return;
+                    }
+                    final ok = await TaxiyaExternalLauncher.openWhatsAppMessage(
+                      phoneDigits: riderPhone,
+                      message:
+                          'Hola $riderName, soy tu chofer de TaxiYa. Ya voy en camino al punto de subida.',
+                    );
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No pudimos abrir WhatsApp.'),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.chat_rounded, size: 16),
+                  label: const Text('WhatsApp'),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

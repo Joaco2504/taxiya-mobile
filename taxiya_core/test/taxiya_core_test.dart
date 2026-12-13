@@ -898,6 +898,102 @@ void main() {
         expect(smsUri.queryParameters['body'], contains('-27.65123'));
       },
     );
+
+    test(
+      'Phase 6B: TripNeed, third-party rider, lost-item 24h window & TaxiCompany optional phones',
+      () async {
+        final now = DateTime(2026, 12, 13, 12, 0);
+        final recentTrip = Trip.fromJson(<String, dynamic>{
+          'id': 'trip-6b-1',
+          'passenger_id': 'pas-1',
+          'driver_id': 'drv-1',
+          'locality_id': '6d4de2a8-9e44-45f0-a1ac-5ac12a2a087d',
+          'status': 'completed',
+          'origin_address': 'Plaza Belén',
+          'dest_address': 'Terminal',
+          'is_round_trip': false,
+          'trip_needs': '{large_luggage,pet}',
+          'rider_name': 'Ana Pérez',
+          'rider_phone': '3835411223',
+          'completed_at': now.subtract(const Duration(hours: 6)).toUtc().toIso8601String(),
+        });
+
+        expect(recentTrip.parsedTripNeeds, <TripNeed>[
+          TripNeed.largeLuggage,
+          TripNeed.pet,
+        ]);
+        expect(recentTrip.hasThirdPartyRider, isTrue);
+        expect(recentTrip.riderName, 'Ana Pérez');
+        expect(recentTrip.riderPhone, '3835411223');
+        expect(recentTrip.isEligibleForLostItemReport(now), isTrue);
+
+        final oldTrip = recentTrip.copyWith(
+          completedAt: now.subtract(const Duration(hours: 25)),
+        );
+        expect(oldTrip.isEligibleForLostItemReport(now), isFalse);
+
+        final cancelledTrip = recentTrip.copyWith(
+          status: TripStatus.cancelled,
+          completedAt: now.subtract(const Duration(hours: 1)),
+        );
+        expect(cancelledTrip.isEligibleForLostItemReport(now), isFalse);
+
+        final roundTripped = Trip.fromJson(recentTrip.toCacheJson());
+        expect(roundTripped.tripNeeds, <String>['large_luggage', 'pet']);
+        expect(roundTripped.riderName, 'Ana Pérez');
+        expect(roundTripped.riderPhone, '3835411223');
+
+        final companyWithoutPhones = TaxiCompany.fromJson(<String, dynamic>{
+          'id': 'c1',
+          'locality_id': 'loc1',
+          'name': 'Empresa Privada Belén 1',
+          'badge_color': '#0284C7',
+          'is_active': true,
+        });
+        expect(companyWithoutPhones.phone, isNull);
+        expect(companyWithoutPhones.bestWhatsAppDigits, isNull);
+
+        final companyWithPhones = TaxiCompany.fromJson(<String, dynamic>{
+          'id': 'c2',
+          'locality_id': 'loc1',
+          'name': 'Empresa Privada Belén 2',
+          'badge_color': '#16A34A',
+          'phone': '+5493835400111',
+          'is_active': true,
+        });
+        expect(companyWithPhones.phone, '+5493835400111');
+        expect(companyWithPhones.bestWhatsAppDigits, '+5493835400111');
+
+        final simpleTheme = TaxiyaTheme.applySimpleMode(TaxiyaTheme.light);
+        expect(
+          simpleTheme.filledButtonTheme.style?.minimumSize?.resolve(<WidgetState>{}),
+          const Size(double.infinity, 62),
+        );
+
+        final tempDir = await Directory.systemTemp.createTemp('taxiya_6b_hive_');
+        try {
+          Hive.init(tempDir.path);
+          await Future.wait([
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveCoreBox),
+            Hive.openBox<dynamic>(TaxiyaEnv.hiveSettingsBox),
+          ]);
+          const cache = HiveCacheService();
+          expect(cache.simpleMode, isFalse);
+          await cache.setSimpleMode(true);
+          expect(cache.simpleMode, isTrue);
+
+          await cache.savePassengerTripHistory('pas-1', <Trip>[recentTrip]);
+          final cachedHistory = cache.loadPassengerTripHistory('pas-1');
+          expect(cachedHistory.length, 1);
+          expect(cachedHistory.first.riderName, 'Ana Pérez');
+        } finally {
+          await Hive.close();
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
   });
 }
 

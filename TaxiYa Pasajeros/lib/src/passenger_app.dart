@@ -14,12 +14,26 @@ class PassengerApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
+    final simpleMode = ref.watch(simpleModeProvider);
     return MaterialApp(
       title: 'TaxiYa Pasajeros',
       debugShowCheckedModeBanner: false,
-      theme: TaxiyaTheme.light,
-      darkTheme: TaxiyaTheme.dark,
+      theme: simpleMode
+          ? TaxiyaTheme.applySimpleMode(TaxiyaTheme.light)
+          : TaxiyaTheme.light,
+      darkTheme: simpleMode
+          ? TaxiyaTheme.applySimpleMode(TaxiyaTheme.dark)
+          : TaxiyaTheme.dark,
       themeMode: themeMode,
+      builder: (BuildContext context, Widget? child) {
+        final content = child ?? const SizedBox.shrink();
+        if (!simpleMode) return content;
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(textScaler: const TextScaler.linear(1.25)),
+          child: content,
+        );
+      },
       home: const _PassengerRootGate(),
     );
   }

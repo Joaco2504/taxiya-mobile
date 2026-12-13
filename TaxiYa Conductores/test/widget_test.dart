@@ -163,4 +163,89 @@ void main() {
       expect(find.text('Continuar y conceder'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Phase 6B: DriverIncomingOrderCard and DriverActiveTripPanel show trip needs and third-party rider',
+    (WidgetTester tester) async {
+      const trip = Trip(
+        id: 'trip-6b-drv',
+        passengerId: 'pas-1',
+        driverId: 'drv-1',
+        localityId: 'belen',
+        status: TripStatus.accepted,
+        originAddress: 'Terminal Belén',
+        originPoint: GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Hospital Belén',
+        destPoint: null,
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+        tripNeeds: <String>['large_luggage', 'wheelchair', 'pet'],
+        riderName: 'Ana Pérez',
+        riderPhone: '+5493835411223',
+      );
+
+      var calledThirdParty = false;
+      var whatsAppThirdParty = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: TaxiyaTheme.light,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  DriverIncomingOrderCard(
+                    trip: trip,
+                    driverLocation: const GeoPoint(lat: -27.6500, lng: -67.0280),
+                    prioritySeconds: 0,
+                    accepting: false,
+                    onAccept: () {},
+                    onDismiss: () {},
+                  ),
+                  const SizedBox(height: 12),
+                  DriverActiveTripPanel(
+                    trip: trip,
+                    passengerProfile: null,
+                    driverLocation: null,
+                    pendingSyncCount: 0,
+                    busy: false,
+                    onAdvanceStatus: (_) {},
+                    onLongWaitChoiceWait: () {},
+                    onLongWaitChoiceRelease: () {},
+                    onOpenChat: () {},
+                    onPanic: () {},
+                    onCancel: () {},
+                    onCallThirdParty: () => calledThirdParty = true,
+                    onWhatsAppThirdParty: () => whatsAppThirdParty = true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Equipaje grande'), findsNWidgets(2));
+      expect(find.text('Silla de ruedas'), findsNWidgets(2));
+      expect(find.text('Viajo con mascota'), findsNWidgets(2));
+      expect(find.text('Pasajero tercero: Ana Pérez'), findsNWidgets(2));
+      expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('Llamar'), findsOneWidget);
+      expect(find.text('WhatsApp'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Llamar'));
+      await tester.tap(find.text('Llamar'));
+      await tester.ensureVisible(find.text('WhatsApp'));
+      await tester.tap(find.text('WhatsApp'));
+      expect(calledThirdParty, isTrue);
+      expect(whatsAppThirdParty, isTrue);
+    },
+  );
 }
