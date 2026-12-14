@@ -980,6 +980,114 @@ void main() {
       expect(find.text('Pasá batería a "Sin restricciones"'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'UX-2B fix: high-DPI 3x pins & accurate passenger status subtitle across trip stages',
+    (WidgetTester tester) async {
+      expect(DriverMapPinRenderer.pinRenderScale, 3.0);
+      expect(DriverMapPinRenderer.defaultTaxiIconSize, greaterThanOrEqualTo(1.0));
+      expect(
+        DriverMapPinRenderer.defaultTripPinIconSize,
+        greaterThanOrEqualTo(1.0),
+      );
+
+      final renderer = DriverMapPinRenderer();
+      await tester.runAsync(() async {
+        final taxiBytes = await renderer.taxiPin(isOnline: true);
+        final pickupBytes = await renderer.pickupPin();
+        final destBytes = await renderer.destinationPin();
+
+        for (final bytes in <Uint8List>[taxiBytes, pickupBytes, destBytes]) {
+          final ihdr = ByteData.sublistView(bytes);
+          // Verifica firma PNG (0x89504E47) y dimensiones >= 180x120 px (3x).
+          expect(ihdr.getUint32(0), 0x89504E47);
+          final width = ihdr.getUint32(16);
+          final height = ihdr.getUint32(20);
+          expect(width, greaterThanOrEqualTo(180));
+          expect(height, greaterThanOrEqualTo(120));
+        }
+      });
+
+      Trip tripWithStatus(TripStatus status) => Trip(
+        id: 'trip-sub-${status.name}',
+        passengerId: 'pas-sub-1',
+        driverId: 'drv-1',
+        localityId: 'belen',
+        status: status,
+        originAddress: 'Plaza Belén',
+        originPoint: const GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Hospital',
+        destPoint: const GeoPoint(lat: -27.6480, lng: -67.0240),
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+      );
+
+      expect(
+        resolveActiveTripPassengerSubtitle(tripWithStatus(TripStatus.accepted)),
+        'Esperando recogida',
+      );
+      expect(
+        resolveActiveTripPassengerSubtitle(tripWithStatus(TripStatus.arriving)),
+        'Esperando recogida',
+      );
+      expect(
+        resolveActiveTripPassengerSubtitle(tripWithStatus(TripStatus.inDoor)),
+        'En la puerta',
+      );
+      expect(
+        resolveActiveTripPassengerSubtitle(
+          tripWithStatus(TripStatus.inProgress),
+        ),
+        'Pasajero a bordo',
+      );
+      expect(
+        resolveActiveTripPassengerSubtitle(
+          tripWithStatus(TripStatus.waitingReturn),
+        ),
+        'En espera para regreso',
+      );
+
+      for (final pair in <(TripStatus, String)>[
+        (TripStatus.accepted, 'Esperando recogida'),
+        (TripStatus.inDoor, 'En la puerta'),
+        (TripStatus.inProgress, 'Pasajero a bordo'),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: DriverActiveTripPanel(
+                  trip: tripWithStatus(pair.$1),
+                  passengerProfile: null,
+                  driverLocation: null,
+                  pendingSyncCount: 0,
+                  busy: false,
+                  onAdvanceStatus: (_) {},
+                  onLongWaitChoiceWait: () {},
+                  onLongWaitChoiceRelease: () {},
+                  onOpenChat: () {},
+                  onPanic: () {},
+                  onCancel: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(find.text(pair.$2), findsOneWidget);
+        if (pair.$1 != TripStatus.inProgress) {
+          expect(find.text('Pasajero a bordo'), findsNothing);
+        }
+      }
+    },
+  );
 }
 
 class _FakeSupabaseClient extends Fake implements SupabaseClient {}

@@ -406,7 +406,20 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     return _currentLocality()?.center ?? CatamarcaDefaults.belen;
   }
 
-  Future<void> _updateDriverMarker(GeoPoint point) async {
+  MbxEdgeInsets _currentCameraPadding() {
+    final activeTrip =
+        _optimisticTrip ?? ref.read(activeDriverTripProvider).value;
+    return computeDriverMapCameraPadding(
+      hasActiveTrip: activeTrip != null,
+      hasIncomingOrder: activeTrip == null && _previewedIncomingOrderId != null,
+      screenHeight: MediaQuery.sizeOf(context).height,
+    );
+  }
+
+  Future<void> _updateDriverMarker(
+    GeoPoint point, {
+    bool forceRecreate = false,
+  }) async {
     final manager = _selfPinManager;
     if (manager == null) return;
     final coords = Point(coordinates: Position(point.lng, point.lat));
@@ -414,19 +427,23 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     final onlineChanged = _lastSelfPinOnline != isOnline;
     final existing = _selfPin;
 
-    if (existing == null || onlineChanged) {
+    if (existing == null || onlineChanged || forceRecreate) {
       final bytes = await _pinRenderer.taxiPin(isOnline: isOnline);
       if (!mounted) return;
       if (existing != null) {
         await manager.deleteAll();
       }
+      await Future.wait(<Future<void>>[
+        manager.setIconAllowOverlap(true),
+        manager.setIconIgnorePlacement(true),
+      ]);
       _selfPin = await manager.create(
         PointAnnotationOptions(
           geometry: coords,
           image: bytes,
           iconAnchor: IconAnchor.BOTTOM,
-          iconSize: 0.52,
-          symbolSortKey: 10.0,
+          iconSize: DriverMapPinRenderer.defaultTaxiIconSize,
+          symbolSortKey: 20.0,
         ),
       );
       _lastSelfPinOnline = isOnline;
@@ -438,12 +455,13 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
   Future<void> _followDriverPosition(GeoPoint target) async {
     final map = _mapboxMap;
-    if (map == null || !_followUserLocation) return;
+    if (map == null || !_followUserLocation || !mounted) return;
     final cam = await map.getCameraState();
     if (!mounted || !_followUserLocation) return;
     await map.flyTo(
       CameraOptions(
         center: Point(coordinates: Position(target.lng, target.lat)),
+        padding: _currentCameraPadding(),
         zoom: cam.zoom,
       ),
       MapAnimationOptions(duration: 450),
@@ -455,14 +473,16 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     bool ensureComfortableZoom = false,
   }) async {
     final map = _mapboxMap;
-    if (map == null) return;
+    if (map == null || !mounted) return;
     final cam = await map.getCameraState();
+    if (!mounted) return;
     final targetZoom = ensureComfortableZoom && cam.zoom < 14.5
         ? 15.2
         : cam.zoom;
     await map.flyTo(
       CameraOptions(
         center: Point(coordinates: Position(target.lng, target.lat)),
+        padding: _currentCameraPadding(),
         zoom: targetZoom,
       ),
       MapAnimationOptions(duration: 600),
@@ -471,10 +491,20 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
   Future<void> _recenterOnDriver() async {
     setState(() => _followUserLocation = true);
+    final map = _mapboxMap;
+    if (map != null) {
+      await map.location.updateSettings(
+        LocationComponentSettings(
+          enabled: true,
+          pulsingEnabled: true,
+          showAccuracyRing: true,
+        ),
+      );
+    }
     final perm = await DriverLocationController.ensurePermissions();
     if (!perm.granted) {
       final fallback = _latestGps ?? _localityCenter();
-      await _updateDriverMarker(fallback);
+      await _updateDriverMarker(fallback, forceRecreate: true);
       await _centerMapOn(fallback, ensureComfortableZoom: true);
       return;
     }
@@ -482,7 +512,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         await DriverLocationController.getCurrentGeoPoint() ??
         _latestGps ??
         _localityCenter();
-    await _updateDriverMarker(point);
+    await _updateDriverMarker(point, forceRecreate: true);
     await _centerMapOn(point, ensureComfortableZoom: true);
   }
 
@@ -519,10 +549,17 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       ),
     ]);
 
-    _selfPinManager = await map.annotations.createPointAnnotationManager();
-    _tripPinManager = await map.annotations.createPointAnnotationManager();
+    // Orden estricto abajo->arriba: líneas de ruta, pines de viaje y pin del taxi arriba de todo.
     _routeLineManager = await map.annotations.createPolylineAnnotationManager();
-    await _routeLineManager?.setLineCap(LineCap.ROUND);
+    _tripPinManager = await map.annotations.createPointAnnotationManager();
+    _selfPinManager = await map.annotations.createPointAnnotationManager();
+    await Future.wait(<Future<void>>[
+      _routeLineManager!.setLineCap(LineCap.ROUND),
+      _tripPinManager!.setIconAllowOverlap(true),
+      _tripPinManager!.setIconIgnorePlacement(true),
+      _selfPinManager!.setIconAllowOverlap(true),
+      _selfPinManager!.setIconIgnorePlacement(true),
+    ]);
     final markerPoint = _latestGps ?? _initialCameraCenter;
     await _updateDriverMarker(markerPoint);
 
@@ -636,8 +673,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           geometry: Point(coordinates: Position(origin.lng, origin.lat)),
           image: pickupBytes,
           iconAnchor: IconAnchor.BOTTOM,
-          iconSize: 0.55,
-          symbolSortKey: 6.0,
+          iconSize: DriverMapPinRenderer.defaultTripPinIconSize,
+          symbolSortKey: 8.0,
         ),
       );
       pointsToFrame.add(origin);
@@ -654,8 +691,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           geometry: Point(coordinates: Position(dest.lng, dest.lat)),
           image: destBytes,
           iconAnchor: IconAnchor.BOTTOM,
-          iconSize: 0.55,
-          symbolSortKey: 5.0,
+          iconSize: DriverMapPinRenderer.defaultTripPinIconSize,
+          symbolSortKey: 7.0,
         ),
       );
       pointsToFrame.add(dest);
@@ -829,8 +866,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             ),
             image: pickupBytes,
             iconAnchor: IconAnchor.BOTTOM,
-            iconSize: 0.55,
-            symbolSortKey: 7.0,
+            iconSize: DriverMapPinRenderer.defaultTripPinIconSize,
+            symbolSortKey: 8.0,
           ),
         );
         pointsToFrame.add(originPinPoint);
@@ -849,7 +886,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                   25.0)) {
         final isReturn = leg.kind == DriverRouteLegKind.returnOrigin;
         final destBytes = await _pinRenderer.destinationPin(
-          label: isReturn ? 'Destino' : 'Destino',
+          label: 'Destino',
           isReturn: isReturn,
         );
         if (!mounted) return;
@@ -860,8 +897,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             ),
             image: destBytes,
             iconAnchor: IconAnchor.BOTTOM,
-            iconSize: 0.55,
-            symbolSortKey: 6.0,
+            iconSize: DriverMapPinRenderer.defaultTripPinIconSize,
+            symbolSortKey: 7.0,
           ),
         );
         if (leg.kind != DriverRouteLegKind.pickup) {

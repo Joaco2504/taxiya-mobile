@@ -36,6 +36,15 @@ MbxEdgeInsets computeDriverMapCameraPadding({
 class DriverMapPinRenderer {
   DriverMapPinRenderer();
 
+  /// Factor de escala de alta densidad (3x) para pantallas Android ~3.0 DPR.
+  static const double pinRenderScale = 3.0;
+
+  /// Tamaño visual en Mapbox para el pin del conductor (`Taxi`).
+  static const double defaultTaxiIconSize = 1.15;
+
+  /// Tamaño visual en Mapbox para los pines de viaje (`Subida` y `Destino`).
+  static const double defaultTripPinIconSize = 1.05;
+
   final Map<String, Uint8List> _cache = <String, Uint8List>{};
 
   Future<Uint8List> taxiPin({required bool isOnline}) {
@@ -91,9 +100,9 @@ class DriverMapPinRenderer {
         text: label,
         style: TextStyle(
           color: foreground,
-          fontSize: 22,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.2,
+          fontSize: 38,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.3,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -104,7 +113,7 @@ class DriverMapPinRenderer {
       text: TextSpan(
         text: String.fromCharCode(icon.codePoint),
         style: TextStyle(
-          fontSize: 26,
+          fontSize: 42,
           fontFamily: icon.fontFamily,
           package: icon.fontPackage,
           color: foreground,
@@ -113,11 +122,11 @@ class DriverMapPinRenderer {
       textDirection: TextDirection.ltr,
     )..layout();
 
-    const horizPad = 16.0;
-    const iconGap = 8.0;
-    const pillHeight = 46.0;
-    const pointerHeight = 14.0;
-    const shadowMargin = 6.0;
+    const horizPad = 28.0;
+    const iconGap = 14.0;
+    const pillHeight = 96.0;
+    const pointerHeight = 26.0;
+    const shadowMargin = 14.0;
 
     final pillWidth =
         horizPad * 2 + iconPainter.width + iconGap + textPainter.width;
@@ -129,31 +138,31 @@ class DriverMapPinRenderer {
 
     final pillRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(shadowMargin, shadowMargin, pillWidth, pillHeight),
-      const Radius.circular(23),
+      const Radius.circular(48),
     );
 
     final centerX = shadowMargin + pillWidth / 2;
     final tipY = shadowMargin + pillHeight + pointerHeight;
     final pointerPath = Path()
-      ..moveTo(centerX - 10, shadowMargin + pillHeight - 2)
+      ..moveTo(centerX - 18, shadowMargin + pillHeight - 3)
       ..lineTo(centerX, tipY)
-      ..lineTo(centerX + 10, shadowMargin + pillHeight - 2)
+      ..lineTo(centerX + 18, shadowMargin + pillHeight - 3)
       ..close();
 
-    // Sombra sutil y borde blanco de alto contraste.
+    // Sombra sutil y borde blanco de alto contraste en 3x.
     final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.28)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    canvas.drawRRect(pillRect.shift(const Offset(0, 2)), shadowPaint);
-    canvas.drawPath(pointerPath.shift(const Offset(0, 2)), shadowPaint);
+      ..color = Colors.black.withValues(alpha: 0.30)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+    canvas.drawRRect(pillRect.shift(const Offset(0, 4)), shadowPaint);
+    canvas.drawPath(pointerPath.shift(const Offset(0, 4)), shadowPaint);
 
     final strokePaint = Paint()..color = Colors.white;
-    canvas.drawRRect(pillRect.inflate(2.5), strokePaint);
+    canvas.drawRRect(pillRect.inflate(5.5), strokePaint);
     canvas.drawPath(
       Path()
-        ..moveTo(centerX - 13, shadowMargin + pillHeight - 1)
-        ..lineTo(centerX, tipY + 3)
-        ..lineTo(centerX + 13, shadowMargin + pillHeight - 1)
+        ..moveTo(centerX - 24, shadowMargin + pillHeight - 2)
+        ..lineTo(centerX, tipY + 6)
+        ..lineTo(centerX + 24, shadowMargin + pillHeight - 2)
         ..close(),
       strokePaint,
     );

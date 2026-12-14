@@ -23,6 +23,27 @@ class DriverActiveRouteLeg {
   final String? addressLabel;
 }
 
+/// Resuelve el subtítulo real debajo del nombre del pasajero según la etapa del viaje.
+String resolveActiveTripPassengerSubtitle(Trip trip) {
+  if (trip.hasThirdPartyRider) {
+    return 'Solicitante del viaje';
+  }
+  switch (trip.status) {
+    case TripStatus.accepted:
+    case TripStatus.arriving:
+      return 'Esperando recogida';
+    case TripStatus.inDoor:
+      return 'En la puerta';
+    case TripStatus.inProgress:
+      return 'Pasajero a bordo';
+    case TripStatus.waiting:
+    case TripStatus.waitingReturn:
+      return 'En espera para regreso';
+    default:
+      return 'Pasajero del viaje';
+  }
+}
+
 /// Resuelve el tramo que corresponde trazar según el estado del viaje activo.
 DriverActiveRouteLeg? resolveActiveTripRouteLeg(
   Trip trip,
@@ -437,9 +458,7 @@ class DriverActiveTripPanel extends StatelessWidget {
             _PassengerHeaderRow(
               passengerProfile: passengerProfile,
               fallbackName: 'Pasajero asignado',
-              subtitle: trip.hasThirdPartyRider
-                  ? 'Solicitante del viaje'
-                  : 'Pasajero a bordo',
+              subtitle: resolveActiveTripPassengerSubtitle(trip),
               showCallButton: true,
               onCallPassenger:
                   onCallPassenger ??
