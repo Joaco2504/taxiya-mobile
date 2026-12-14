@@ -65,6 +65,17 @@ Future<void> openDriverHelpScreen({
                 'Calcula un importe referencial en tu teléfono según tu bajada de bandera, ficha cada 100 metros y espera configuradas. Es 100% privado, no se envía al pasajero ni al servidor.',
           ),
           TaxiyaFaqItemData(
+            question: '¿Cómo uso el taxímetro sin perder de vista el mapa?',
+            answer:
+                'Al tocar Taxímetro desde el mapa libre o desde la barra de un viaje activo, se abre una cápsula digital oscura en la parte superior del mapa para iniciar, pausar o ajustar valores sin tapar la ruta ni tu GPS.',
+          ),
+          TaxiyaFaqItemData(
+            question:
+                '¿Cómo minimizo la tarjeta del viaje para ver el mapa más grande?',
+            answer:
+                'Deslizá hacia abajo sobre la tarjeta del viaje activo o tocá la flecha arriba a la derecha para ocultarle el detalle. Quedan siempre fijos el botón principal de etapa y la barra inferior de 5 acciones.',
+          ),
+          TaxiyaFaqItemData(
             question:
                 '¿Cómo activo o desactivo la lectura de pedidos en voz alta?',
             answer:

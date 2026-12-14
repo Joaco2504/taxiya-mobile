@@ -6,6 +6,408 @@ import 'package:taxiya_core/taxiya_core.dart';
 
 import 'driver_taximeter_controller.dart';
 
+/// Abre la hoja inferior para configurar los valores locales de ordenanza del taxímetro.
+Future<void> showDriverTaximeterRatesSheet(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(driverTaximeterProvider);
+  final saved = await showModalBottomSheet<Map<String, double>>(
+    context: context,
+    isScrollControlled: true,
+    builder: (BuildContext sheetCtx) =>
+        _TaximeterRatesModalSheet(initialState: current),
+  );
+  if (saved == null || !context.mounted) return;
+  await ref
+      .read(driverTaximeterProvider.notifier)
+      .updateRates(
+        baseFare: saved['base'] ?? 0.0,
+        per100m: saved['per100m'] ?? 0.0,
+        perWaitMinute: saved['waitMin'] ?? 0.0,
+      );
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Valores locales guardados en tu teléfono.'),
+      ),
+    );
+  }
+}
+
+class _TaximeterRatesModalSheet extends StatefulWidget {
+  const _TaximeterRatesModalSheet({required this.initialState});
+
+  final DriverTaximeterState initialState;
+
+  @override
+  State<_TaximeterRatesModalSheet> createState() =>
+      _TaximeterRatesModalSheetState();
+}
+
+String _formatTaximeterInputNumber(double value) {
+  if (value == 0) return '0';
+  return value == value.roundToDouble()
+      ? value.round().toString()
+      : value.toStringAsFixed(2);
+}
+
+class _TaximeterRatesModalSheetState extends State<_TaximeterRatesModalSheet> {
+  late final TextEditingController _baseCtrl;
+  late final TextEditingController _per100mCtrl;
+  late final TextEditingController _waitMinCtrl;
+
+  double _parseInput(TextEditingController ctrl) {
+    final normalized = ctrl.text.trim().replaceAll(',', '.');
+    return double.tryParse(normalized) ?? 0.0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _baseCtrl = TextEditingController(
+      text: _formatTaximeterInputNumber(widget.initialState.baseFareArs),
+    );
+    _per100mCtrl = TextEditingController(
+      text: _formatTaximeterInputNumber(widget.initialState.per100mArs),
+    );
+    _waitMinCtrl = TextEditingController(
+      text: _formatTaximeterInputNumber(widget.initialState.perWaitMinuteArs),
+    );
+  }
+
+  @override
+  void dispose() {
+    _baseCtrl.dispose();
+    _per100mCtrl.dispose();
+    _waitMinCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final colors = context.taxiyaColors;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Valores de ordenanza local',
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Estos importes quedan guardados solo en tu teléfono y nunca se muestran al pasajero.',
+              style: TextStyle(fontSize: 13, color: colors.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _baseCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: r'Bajada de bandera ($)',
+                hintText: 'Ej: 1500',
+                prefixIcon: Icon(Icons.flag_outlined),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _per100mCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: r'Ficha cada 100 metros ($)',
+                hintText: 'Ej: 150',
+                prefixIcon: Icon(Icons.straighten_rounded),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _waitMinCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: r'Minuto de espera ($)',
+                hintText: 'Ej: 150',
+                prefixIcon: Icon(Icons.hourglass_bottom_rounded),
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop(<String, double>{
+                  'base': _parseInput(_baseCtrl),
+                  'per100m': _parseInput(_per100mCtrl),
+                  'waitMin': _parseInput(_waitMinCtrl),
+                });
+              },
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Guardar tarifas locales'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Cápsula digital flotante oscura superpuesta en la zona superior del mapa
+/// para controlar el taxímetro local sin perder de vista la ruta ni el GPS.
+class DriverFloatingTaximeterOverlay extends ConsumerWidget {
+  const DriverFloatingTaximeterOverlay({super.key, required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final meter = ref.watch(driverTaximeterProvider);
+    final notifier = ref.read(driverTaximeterProvider.notifier);
+
+    final statusLabel = !meter.isRunning
+        ? 'DETENIDO'
+        : (meter.isPaused ? 'EN PAUSA' : 'EN MARCHA');
+    final statusColor = !meter.isRunning
+        ? const Color(0xFF94A3B8)
+        : (meter.isPaused
+              ? TaxiyaColors.darkWarning
+              : TaxiyaColors.darkSuccess);
+    final canReset =
+        meter.isRunning ||
+        meter.isPaused ||
+        meter.distanceMeters > 0 ||
+        meter.elapsedSeconds > 0;
+    final kmText = (meter.distanceMeters / 1000).toStringAsFixed(2);
+    final waitText = DriverTaximeterState.formatDuration(meter.waitSeconds);
+
+    return Material(
+      color: const Color(0xFF0B0F19),
+      elevation: 8,
+      shadowColor: Colors.black.withValues(alpha: 0.4),
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF263147), width: 1.5),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: statusColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  DriverTaximeterState.formatDuration(meter.elapsedSeconds),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFCBD5E1),
+                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  tooltip: 'Configurar tarifas locales',
+                  icon: const Icon(
+                    Icons.settings_rounded,
+                    size: 19,
+                    color: Color(0xFFCBD5E1),
+                  ),
+                  onPressed: () =>
+                      unawaited(showDriverTaximeterRatesSheet(context, ref)),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 34,
+                    minHeight: 34,
+                  ),
+                  tooltip: 'Cerrar taxímetro',
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: Color(0xFFCBD5E1),
+                  ),
+                  onPressed: onClose,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      DriverTaximeterState.formatArs(meter.totalArs),
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFFF59E0B),
+                        fontFeatures: <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '$kmText km · ${meter.fichasCount} fichas',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFF1F5F9),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Espera: $waitText',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 40,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFF59E0B),
+                        foregroundColor: const Color(0xFF0F172A),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 40),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () {
+                        if (!meter.isRunning) {
+                          unawaited(notifier.start());
+                        } else if (meter.isPaused) {
+                          unawaited(notifier.resume());
+                        } else {
+                          notifier.pause();
+                        }
+                      },
+                      icon: Icon(
+                        !meter.isRunning || meter.isPaused
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                        size: 20,
+                      ),
+                      label: Text(
+                        !meter.isRunning
+                            ? 'Iniciar'
+                            : (meter.isPaused ? 'Reanudar' : 'Pausar'),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE2E8F0),
+                        side: const BorderSide(color: Color(0xFF334155)),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 40),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: canReset ? notifier.reset : null,
+                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      label: const Text(
+                        'Reiniciar',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Taxímetro digital privado opcional (solo local en el teléfono del conductor).
 /// Estética de reloj/tablero digital de taxi de alto contraste.
 class DriverTaximeterScreen extends ConsumerStatefulWidget {
@@ -17,141 +419,13 @@ class DriverTaximeterScreen extends ConsumerStatefulWidget {
 }
 
 class _DriverTaximeterScreenState extends ConsumerState<DriverTaximeterScreen> {
-  final _baseCtrl = TextEditingController();
-  final _per100mCtrl = TextEditingController();
-  final _waitMinCtrl = TextEditingController();
-  bool _syncedControllers = false;
-
-  @override
-  void dispose() {
-    _baseCtrl.dispose();
-    _per100mCtrl.dispose();
-    _waitMinCtrl.dispose();
-    super.dispose();
-  }
-
-  void _syncControllers(DriverTaximeterState state) {
-    _baseCtrl.text = _formatInputNumber(state.baseFareArs);
-    _per100mCtrl.text = _formatInputNumber(state.per100mArs);
-    _waitMinCtrl.text = _formatInputNumber(state.perWaitMinuteArs);
-  }
-
-  String _formatInputNumber(double value) {
-    if (value == 0) return '0';
-    return value == value.roundToDouble()
-        ? value.round().toString()
-        : value.toStringAsFixed(2);
-  }
-
-  double _parseInput(TextEditingController ctrl) {
-    final normalized = ctrl.text.trim().replaceAll(',', '.');
-    return double.tryParse(normalized) ?? 0.0;
-  }
-
-  Future<void> _openRatesModal() async {
-    final current = ref.read(driverTaximeterProvider);
-    _syncControllers(current);
-
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext sheetCtx) {
-        final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-        final colors = sheetCtx.taxiyaColors;
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Valores de ordenanza local',
-                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Estos importes quedan guardados solo en tu teléfono y nunca se muestran al pasajero.',
-                  style: TextStyle(fontSize: 13, color: colors.textSecondary),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _baseCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: r'Bajada de bandera ($)',
-                    hintText: 'Ej: 1500',
-                    prefixIcon: Icon(Icons.flag_outlined),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _per100mCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: r'Ficha cada 100 metros ($)',
-                    hintText: 'Ej: 150',
-                    prefixIcon: Icon(Icons.straighten_rounded),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _waitMinCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: r'Minuto de espera ($)',
-                    hintText: 'Ej: 150',
-                    prefixIcon: Icon(Icons.hourglass_bottom_rounded),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: () => Navigator.of(sheetCtx).pop(true),
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('Guardar tarifas locales'),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-
-    if (saved != true || !mounted) return;
-    await ref
-        .read(driverTaximeterProvider.notifier)
-        .updateRates(
-          baseFare: _parseInput(_baseCtrl),
-          per100m: _parseInput(_per100mCtrl),
-          perWaitMinute: _parseInput(_waitMinCtrl),
-        );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Valores locales guardados en tu teléfono.'),
-        ),
-      );
-    }
-  }
+  Future<void> _openRatesModal() => showDriverTaximeterRatesSheet(context, ref);
 
   @override
   Widget build(BuildContext context) {
     final meter = ref.watch(driverTaximeterProvider);
     final notifier = ref.read(driverTaximeterProvider.notifier);
     final colors = context.taxiyaColors;
-    if (!_syncedControllers) {
-      _syncedControllers = true;
-      _syncControllers(meter);
-    }
 
     final statusLabel = !meter.isRunning
         ? 'DETENIDO'
@@ -387,7 +661,7 @@ class _DriverTaximeterScreenState extends ConsumerState<DriverTaximeterScreen> {
                                 Expanded(
                                   child: Text(
                                     hasConfiguredRates
-                                        ? 'Bajada ${_formatInputNumber(meter.baseFareArs)} · 100m ${_formatInputNumber(meter.per100mArs)} · Espera ${_formatInputNumber(meter.perWaitMinuteArs)}/m'
+                                        ? 'Bajada ${_formatTaximeterInputNumber(meter.baseFareArs)} · 100m ${_formatTaximeterInputNumber(meter.per100mArs)} · Espera ${_formatTaximeterInputNumber(meter.perWaitMinuteArs)}/m'
                                         : 'Tocá acá o el engranaje para cargar tarifas locales',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,

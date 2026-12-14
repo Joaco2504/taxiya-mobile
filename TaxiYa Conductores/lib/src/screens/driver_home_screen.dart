@@ -66,6 +66,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   bool _togglingStreetBusy = false;
   bool _gpsSyncError = false;
   bool _followUserLocation = true;
+  bool _tripSheetMinimized = false;
+  bool _showFloatingTaximeter = false;
   bool? _lastAppliedDarkStyle;
   late GeoPoint _initialCameraCenter;
   GeoPoint? _latestGps;
@@ -413,6 +415,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       hasActiveTrip: activeTrip != null,
       hasIncomingOrder: activeTrip == null && _previewedIncomingOrderId != null,
       screenHeight: MediaQuery.sizeOf(context).height,
+      isTripSheetMinimized: _tripSheetMinimized,
+      hasFloatingTaximeter: _showFloatingTaximeter,
     );
   }
 
@@ -502,18 +506,23 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       );
     }
     final perm = await DriverLocationController.ensurePermissions();
-    if (!perm.granted) {
-      final fallback = _latestGps ?? _localityCenter();
-      await _updateDriverMarker(fallback, forceRecreate: true);
-      await _centerMapOn(fallback, ensureComfortableZoom: true);
-      return;
-    }
-    final point =
-        await DriverLocationController.getCurrentGeoPoint() ??
-        _latestGps ??
-        _localityCenter();
+    final point = perm.granted
+        ? (await DriverLocationController.getCurrentGeoPoint() ??
+              _latestGps ??
+              _localityCenter())
+        : (_latestGps ?? _localityCenter());
     await _updateDriverMarker(point, forceRecreate: true);
-    await _centerMapOn(point, ensureComfortableZoom: true);
+    final activeMap = _mapboxMap;
+    if (activeMap == null || !mounted) return;
+    await activeMap.easeTo(
+      CameraOptions(
+        center: Point(coordinates: Position(point.lng, point.lat)),
+        zoom: 16.2,
+        bearing: 0.0,
+        padding: _currentCameraPadding(),
+      ),
+      MapAnimationOptions(duration: 500),
+    );
   }
 
   void _onUserMapGesture(MapContentGestureContext _) {
@@ -1472,6 +1481,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         : null;
     _scheduleActiveRouteSyncIfNeeded(activeTrip, activeRouteLeg, currentGps);
     if (activeTrip == null) {
+      _tripSheetMinimized = false;
       _scheduleIncomingOrderPreviewIfNeeded(incomingOrder);
     } else {
       _previewedIncomingOrderId = null;
@@ -1560,11 +1570,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                 subtitle: const Text('Cálculo privado local en tu teléfono'),
                 onTap: () {
                   Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const DriverTaximeterScreen(),
-                    ),
-                  );
+                  setState(() => _showFloatingTaximeter = true);
+                  if (_followUserLocation && currentGps != null) {
+                    unawaited(_followDriverPosition(currentGps));
+                  }
                 },
               ),
               ListTile(
@@ -1753,6 +1762,17 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                   ).animate().fadeIn(duration: 200.ms),
                   const SizedBox(height: 8),
                 ],
+                if (_showFloatingTaximeter) ...[
+                  DriverFloatingTaximeterOverlay(
+                    onClose: () {
+                      setState(() => _showFloatingTaximeter = false);
+                      if (_followUserLocation && currentGps != null) {
+                        unawaited(_followDriverPosition(currentGps));
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (isNightShift)
                   _StatusPillBanner(
                     icon: Icons.nights_stay_rounded,
@@ -1827,36 +1847,61 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         alignment: Alignment.centerRight,
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            alignment: WrapAlignment.end,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (!_followUserLocation)
+                              if (activeTrip == null) ...[
                                 FloatingActionButton.extended(
-                                  heroTag: 'driver_recenter',
-                                  onPressed: _recenterOnDriver,
-                                  icon: const Icon(Icons.my_location_rounded),
-                                  label: const Text('Mi ubicación'),
+                                  heroTag: 'driver_quick_taximeter',
+                                  backgroundColor: _showFloatingTaximeter
+                                      ? const Color(0xFF0B0F19)
+                                      : scheme.surface,
+                                  foregroundColor: _showFloatingTaximeter
+                                      ? const Color(0xFFF59E0B)
+                                      : scheme.onSurface,
+                                  onPressed: () {
+                                    setState(
+                                      () => _showFloatingTaximeter =
+                                          !_showFloatingTaximeter,
+                                    );
+                                    if (_followUserLocation &&
+                                        currentGps != null) {
+                                      unawaited(
+                                        _followDriverPosition(currentGps),
+                                      );
+                                    }
+                                  },
+                                  icon: Icon(
+                                    Icons.speed_rounded,
+                                    color: _showFloatingTaximeter
+                                        ? const Color(0xFFF59E0B)
+                                        : scheme.primary,
+                                  ),
+                                  label: Text(
+                                    _showFloatingTaximeter
+                                        ? 'Ocultar taxímetro'
+                                        : 'Taxímetro',
+                                  ),
                                 ),
-                              FloatingActionButton.extended(
-                                heroTag: 'driver_quick_taximeter',
-                                backgroundColor: scheme.surface,
-                                foregroundColor: scheme.onSurface,
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          const DriverTaximeterScreen(),
+                                if (!_followUserLocation)
+                                  const SizedBox(width: 8),
+                              ],
+                              if (!_followUserLocation)
+                                Tooltip(
+                                  message: 'Mi ubicación',
+                                  child: SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: FloatingActionButton(
+                                      heroTag: 'driver_recenter',
+                                      shape: const CircleBorder(),
+                                      onPressed: _recenterOnDriver,
+                                      child: const Icon(
+                                        Icons.my_location_rounded,
+                                      ),
                                     ),
-                                  );
-                                },
-                                icon: Icon(
-                                  Icons.speed_rounded,
-                                  color: scheme.primary,
+                                  ),
                                 ),
-                                label: const Text('Taxímetro'),
-                              ),
                             ],
                           ),
                         ),
@@ -1868,6 +1913,13 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         driverLocation: currentGps,
                         pendingSyncCount: pendingMutationsCount,
                         busy: _updatingTrip,
+                        minimized: _tripSheetMinimized,
+                        onMinimizedChanged: (bool value) {
+                          setState(() => _tripSheetMinimized = value);
+                          if (_followUserLocation && currentGps != null) {
+                            unawaited(_followDriverPosition(currentGps));
+                          }
+                        },
                         onAdvanceStatus: (TripStatus nextStatus) =>
                             _advanceTripStatus(activeTrip, nextStatus),
                         onLongWaitChoiceWait: () => _advanceTripStatus(
@@ -1908,11 +1960,13 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                         onPanic: () => _handleDriverPanic(activeTrip),
                         onCancel: () => _cancelActiveTrip(activeTrip),
                         onOpenTaximeter: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const DriverTaximeterScreen(),
-                            ),
+                          setState(
+                            () => _showFloatingTaximeter =
+                                !_showFloatingTaximeter,
                           );
+                          if (_followUserLocation && currentGps != null) {
+                            unawaited(_followDriverPosition(currentGps));
+                          }
                         },
                       )
                     else if (incomingOrder != null)
@@ -2091,44 +2145,10 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
                                 ),
                               ],
                               const SizedBox(height: 12),
-                              SizedBox(
-                                height: 60,
-                                child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: isOnline
-                                        ? colors.success
-                                        : scheme.primary,
-                                    foregroundColor: isOnline
-                                        ? Colors.white
-                                        : scheme.onPrimary,
-                                  ),
-                                  onPressed: _togglingStatus
-                                      ? null
-                                      : _toggleOnline,
-                                  icon: _togglingStatus
-                                      ? const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2.5,
-                                          ),
-                                        )
-                                      : Icon(
-                                          isOnline
-                                              ? Icons.power_settings_new_rounded
-                                              : Icons.play_arrow_rounded,
-                                          size: 28,
-                                        ),
-                                  label: Text(
-                                    isOnline
-                                        ? 'En línea · Tocá para desconectarte'
-                                        : 'Fuera de línea · Tocá para conectarte',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
+                              DriverOnlineToggleButton(
+                                isOnline: isOnline,
+                                busy: _togglingStatus,
+                                onTap: _toggleOnline,
                               ),
                             ],
                           ),

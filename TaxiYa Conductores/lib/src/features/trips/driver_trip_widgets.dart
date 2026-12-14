@@ -324,8 +324,8 @@ class _DriverIncomingOrderCardState extends State<DriverIncomingOrderCard>
   }
 }
 
-/// Panel de un viaje activo en el chofer: botón único por etapa, espera ida y vuelta >10 min y herramientas rápidas.
-class DriverActiveTripPanel extends StatelessWidget {
+/// Panel de un viaje activo en el chofer: minimizable, botón único por etapa y Tab Bar de 5 acciones.
+class DriverActiveTripPanel extends StatefulWidget {
   const DriverActiveTripPanel({
     super.key,
     required this.trip,
@@ -339,6 +339,8 @@ class DriverActiveTripPanel extends StatelessWidget {
     required this.onOpenChat,
     required this.onPanic,
     required this.onCancel,
+    this.minimized,
+    this.onMinimizedChanged,
     this.onOpenTaximeter,
     this.onNavigate,
     this.onCallPassenger,
@@ -351,6 +353,8 @@ class DriverActiveTripPanel extends StatelessWidget {
   final GeoPoint? driverLocation;
   final int pendingSyncCount;
   final bool busy;
+  final bool? minimized;
+  final ValueChanged<bool>? onMinimizedChanged;
   final void Function(TripStatus nextStatus) onAdvanceStatus;
   final VoidCallback onLongWaitChoiceWait;
   final VoidCallback onLongWaitChoiceRelease;
@@ -363,13 +367,32 @@ class DriverActiveTripPanel extends StatelessWidget {
   final VoidCallback? onCallThirdParty;
   final VoidCallback? onWhatsAppThirdParty;
 
+  @override
+  State<DriverActiveTripPanel> createState() => _DriverActiveTripPanelState();
+}
+
+class _DriverActiveTripPanelState extends State<DriverActiveTripPanel> {
+  bool _localMinimized = false;
+
+  bool get _isMinimized => widget.minimized ?? _localMinimized;
+
+  void _setMinimized(bool next) {
+    if (_isMinimized == next) return;
+    if (widget.minimized == null) {
+      setState(() => _localMinimized = next);
+    }
+    widget.onMinimizedChanged?.call(next);
+  }
+
   double? _distanceToOrigin() {
-    if (driverLocation == null || trip.originPoint == null) return null;
+    final driverLocation = widget.driverLocation;
+    final originPoint = widget.trip.originPoint;
+    if (driverLocation == null || originPoint == null) return null;
     return haversineDistanceMeters(
-      driverLocation!.lat,
-      driverLocation!.lng,
-      trip.originPoint!.lat,
-      trip.originPoint!.lng,
+      driverLocation.lat,
+      driverLocation.lng,
+      originPoint.lat,
+      originPoint.lng,
     );
   }
 
@@ -377,6 +400,9 @@ class DriverActiveTripPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final colors = context.taxiyaColors;
+    final trip = widget.trip;
+    final passengerProfile = widget.passengerProfile;
+    final minimized = _isMinimized;
     final distOrigin = _distanceToOrigin();
     final nearDoor =
         distOrigin != null &&
@@ -391,140 +417,202 @@ class DriverActiveTripPanel extends StatelessWidget {
 
     return Card(
       elevation: 6,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, minimized ? 12 : 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    trip.status.labelAr,
-                    style: TextStyle(
-                      color: scheme.secondary,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12.5,
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragEnd: (DragEndDetails details) {
+                final v = details.primaryVelocity ?? 0.0;
+                if (v > 180) {
+                  _setMinimized(true);
+                } else if (v < -180) {
+                  _setMinimized(false);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: colors.border,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
                   ),
-                ),
-                const Spacer(),
-                if (distOrigin != null &&
-                    (trip.status == TripStatus.accepted ||
-                        trip.status == TripStatus.arriving))
-                  Text(
-                    distOrigin < 1000
-                        ? 'A ${distOrigin.round()} m del origen'
-                        : 'A ${(distOrigin / 1000).toStringAsFixed(1)} km',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: nearDoor ? colors.success : colors.textSecondary,
-                    ),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.secondary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          trip.status.labelAr,
+                          style: TextStyle(
+                            color: scheme.secondary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (distOrigin != null &&
+                          (trip.status == TripStatus.accepted ||
+                              trip.status == TripStatus.arriving)) ...[
+                        Text(
+                          distOrigin < 1000
+                              ? 'A ${distOrigin.round()} m del origen'
+                              : 'A ${(distOrigin / 1000).toStringAsFixed(1)} km',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: nearDoor
+                                ? colors.success
+                                : colors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: minimized
+                            ? 'Expandir tarjeta'
+                            : 'Minimizar tarjeta',
+                        onPressed: () => _setMinimized(!minimized),
+                        icon: Icon(
+                          minimized
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                        ),
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            if (pendingSyncCount > 0) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.warning.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$pendingSyncCount cambio(s) en cola sin 4G. Se suben al volver la señal.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: colors.warning,
-                  ),
-                ),
+                ],
               ),
-            ],
-            const SizedBox(height: 12),
-            _PassengerHeaderRow(
-              passengerProfile: passengerProfile,
-              fallbackName: 'Pasajero asignado',
-              subtitle: resolveActiveTripPassengerSubtitle(trip),
-              showCallButton: true,
-              onCallPassenger:
-                  onCallPassenger ??
-                  (passengerProfile?.phone?.trim().isNotEmpty == true
-                      ? () async {
-                          final ok =
-                              await TaxiyaExternalLauncher.openPhoneDialer(
-                                passengerProfile!.phone,
-                              );
-                          if (!ok && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('No pudimos abrir el marcador.'),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: minimized
+                  ? const SizedBox.shrink()
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (widget.pendingSyncCount > 0) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.warning.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${widget.pendingSyncCount} cambio(s) en cola sin 4G. Se suben al volver la señal.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.warning,
                               ),
-                            );
-                          }
-                        }
-                      : null),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        _PassengerHeaderRow(
+                          passengerProfile: passengerProfile,
+                          fallbackName: 'Pasajero asignado',
+                          subtitle: resolveActiveTripPassengerSubtitle(trip),
+                          showCallButton: true,
+                          onCallPassenger:
+                              widget.onCallPassenger ??
+                              (passengerProfile?.phone?.trim().isNotEmpty ==
+                                      true
+                                  ? () async {
+                                      final ok =
+                                          await TaxiyaExternalLauncher.openPhoneDialer(
+                                            passengerProfile!.phone,
+                                          );
+                                      if (!ok && context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'No pudimos abrir el marcador.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  : null),
+                        ),
+                        const SizedBox(height: 12),
+                        _TripRouteVisualBlock(
+                          originAddress:
+                              trip.originAddress?.trim().isNotEmpty == true
+                              ? trip.originAddress!
+                              : 'Punto en mapa',
+                          destAddress:
+                              trip.destAddress?.trim().isNotEmpty == true
+                              ? trip.destAddress!
+                              : 'A confirmar con el pasajero',
+                        ),
+                        if (trip.parsedTripNeeds.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
+                        ],
+                        if (trip.hasThirdPartyRider) ...[
+                          const SizedBox(height: 10),
+                          _ThirdPartyActiveBox(
+                            riderName: trip.riderName!.trim(),
+                            riderPhone: trip.riderPhone?.trim(),
+                            requesterName: passengerProfile?.fullName?.trim(),
+                            onCallThirdParty: widget.onCallThirdParty,
+                            onWhatsAppThirdParty: widget.onWhatsAppThirdParty,
+                          ),
+                        ],
+                        if (nearDoor) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.success.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Estás a menos de 100 m del punto de salida. Avisá que llegaste.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: colors.success,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
             ),
-            const SizedBox(height: 12),
-            _TripRouteVisualBlock(
-              originAddress:
-                  trip.originAddress?.trim().isNotEmpty == true
-                      ? trip.originAddress!
-                      : 'Punto en mapa',
-              destAddress:
-                  trip.destAddress?.trim().isNotEmpty == true
-                      ? trip.destAddress!
-                      : 'A confirmar con el pasajero',
-            ),
-            if (trip.parsedTripNeeds.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _TripNeedsBadgesRow(needs: trip.parsedTripNeeds),
-            ],
-            if (trip.hasThirdPartyRider) ...[
-              const SizedBox(height: 10),
-              _ThirdPartyActiveBox(
-                riderName: trip.riderName!.trim(),
-                riderPhone: trip.riderPhone?.trim(),
-                requesterName: passengerProfile?.fullName?.trim(),
-                onCallThirdParty: onCallThirdParty,
-                onWhatsAppThirdParty: onWhatsAppThirdParty,
-              ),
-            ],
-            if (nearDoor) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.success.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  'Estás a menos de 100 m del punto de salida. Avisá que llegaste.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: colors.success,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             if (requiresLongWaitDecision) ...[
               Text(
                 'Ida y vuelta con espera de ${trip.waitMinutes} min (supera 10 min). ¿Qué preferís al llegar a destino?',
@@ -541,7 +629,9 @@ class DriverActiveTripPanel extends StatelessWidget {
                     child: SizedBox(
                       height: 52,
                       child: OutlinedButton(
-                        onPressed: busy ? null : onLongWaitChoiceRelease,
+                        onPressed: widget.busy
+                            ? null
+                            : widget.onLongWaitChoiceRelease,
                         child: const Text(
                           'Liberar y trabajar',
                           textAlign: TextAlign.center,
@@ -554,7 +644,9 @@ class DriverActiveTripPanel extends StatelessWidget {
                     child: SizedBox(
                       height: 52,
                       child: FilledButton(
-                        onPressed: busy ? null : onLongWaitChoiceWait,
+                        onPressed: widget.busy
+                            ? null
+                            : widget.onLongWaitChoiceWait,
                         child: const Text(
                           'Esperar regreso',
                           textAlign: TextAlign.center,
@@ -566,7 +658,7 @@ class DriverActiveTripPanel extends StatelessWidget {
               ),
             ] else
               _buildPrimaryAction(context, colors, scheme),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               decoration: BoxDecoration(
@@ -580,25 +672,25 @@ class DriverActiveTripPanel extends StatelessWidget {
                       icon: Icons.chat_bubble_outline_rounded,
                       label: 'Chat',
                       color: scheme.onSurface,
-                      onTap: onOpenChat,
+                      onTap: widget.onOpenChat,
                     ),
                   ),
-                  if (onNavigate != null)
+                  if (widget.onNavigate != null)
                     Expanded(
                       child: _TripToolbarAction(
                         icon: Icons.directions_rounded,
                         label: 'Navegar',
                         color: scheme.secondary,
-                        onTap: onNavigate,
+                        onTap: widget.onNavigate,
                       ),
                     ),
-                  if (onOpenTaximeter != null)
+                  if (widget.onOpenTaximeter != null)
                     Expanded(
                       child: _TripToolbarAction(
                         icon: Icons.speed_rounded,
                         label: 'Taxímetro',
                         color: scheme.onSurface,
-                        onTap: onOpenTaximeter,
+                        onTap: widget.onOpenTaximeter,
                       ),
                     ),
                   Expanded(
@@ -606,7 +698,7 @@ class DriverActiveTripPanel extends StatelessWidget {
                       icon: Icons.warning_rounded,
                       label: 'Pánico',
                       color: colors.error,
-                      onTap: onPanic,
+                      onTap: widget.onPanic,
                     ),
                   ),
                   if (trip.status == TripStatus.accepted ||
@@ -617,7 +709,7 @@ class DriverActiveTripPanel extends StatelessWidget {
                         icon: Icons.close_rounded,
                         label: 'Cancelar',
                         color: colors.error,
-                        onTap: busy ? null : onCancel,
+                        onTap: widget.busy ? null : widget.onCancel,
                       ),
                     ),
                 ],
@@ -634,6 +726,7 @@ class DriverActiveTripPanel extends StatelessWidget {
     TaxiyaSemanticColors colors,
     ColorScheme scheme,
   ) {
+    final trip = widget.trip;
     late String label;
     late TripStatus target;
     Color bg = scheme.primary;
@@ -680,8 +773,8 @@ class DriverActiveTripPanel extends StatelessWidget {
       height: 56,
       child: FilledButton(
         style: FilledButton.styleFrom(backgroundColor: bg, foregroundColor: fg),
-        onPressed: busy ? null : () => onAdvanceStatus(target),
-        child: busy
+        onPressed: widget.busy ? null : () => widget.onAdvanceStatus(target),
+        child: widget.busy
             ? const SizedBox(
                 width: 20,
                 height: 20,
@@ -694,6 +787,179 @@ class DriverActiveTripPanel extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
+      ),
+    );
+  }
+}
+
+/// Botón principal animado para alternar entre En línea (verde esmeralda + destello)
+/// y Fuera de línea (estado neutro en reposo).
+class DriverOnlineToggleButton extends StatefulWidget {
+  const DriverOnlineToggleButton({
+    super.key,
+    required this.isOnline,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final bool isOnline;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  State<DriverOnlineToggleButton> createState() =>
+      _DriverOnlineToggleButtonState();
+}
+
+class _DriverOnlineToggleButtonState extends State<DriverOnlineToggleButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flashController;
+
+  @override
+  void initState() {
+    super.initState();
+    _flashController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant DriverOnlineToggleButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isOnline && widget.isOnline) {
+      _flashController.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _flashController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = context.taxiyaColors;
+    final isOnline = widget.isOnline;
+
+    final bgColor = isOnline
+        ? const Color(0xFF16A34A)
+        : scheme.surfaceContainerHighest;
+    final fgColor = isOnline ? Colors.white : scheme.onSurface;
+    final borderColor = isOnline ? const Color(0xFF22C55E) : colors.border;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      height: 60,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: 1.5),
+        boxShadow: isOnline
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.28),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : null,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedBuilder(
+            animation: _flashController,
+            builder: (BuildContext context, Widget? child) {
+              final v = _flashController.value;
+              if (v == 0.0 || v == 1.0) return const SizedBox.shrink();
+              final fade = (1.0 - v).clamp(0.0, 1.0);
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: 0.4 + (1.4 * v),
+                    colors: <Color>[
+                      const Color(0xFF22C55E).withValues(alpha: 0.55 * fade),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: widget.busy ? null : widget.onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (Widget child, Animation<double> anim) {
+                    return FadeTransition(
+                      opacity: anim,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.16),
+                          end: Offset.zero,
+                        ).animate(anim),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: Row(
+                    key: ValueKey<String>('${isOnline}_${widget.busy}'),
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (widget.busy)
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: fgColor,
+                          ),
+                        )
+                      else
+                        Icon(
+                          isOnline
+                              ? Icons.power_settings_new_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 26,
+                          color: fgColor,
+                        ).animate(target: isOnline ? 1 : 0).scale(
+                              begin: const Offset(0.9, 0.9),
+                              end: const Offset(1.0, 1.0),
+                              duration: 220.ms,
+                            ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          isOnline
+                              ? 'En línea · Tocá para desconectarte'
+                              : 'Fuera de línea · Tocá para conectarte',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: fgColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

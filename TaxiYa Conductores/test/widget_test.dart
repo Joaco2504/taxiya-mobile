@@ -794,7 +794,10 @@ void main() {
           '¿Cómo activo o desactivo la lectura de pedidos en voz alta?';
       const faqQ4 =
           '¿Cómo funcionan los 6 niveles de insignias (Madera a Obsidiana)?';
-      for (final q in <String>[faqQ1, faqQ2, faqQ3, faqQ4]) {
+      const faqQ5 = '¿Cómo uso el taxímetro sin perder de vista el mapa?';
+      const faqQ6 =
+          '¿Cómo minimizo la tarjeta del viaje para ver el mapa más grande?';
+      for (final q in <String>[faqQ1, faqQ2, faqQ3, faqQ4, faqQ5, faqQ6]) {
         await tester.scrollUntilVisible(
           find.text(q),
           200,
@@ -1086,6 +1089,139 @@ void main() {
           expect(find.text('Pasajero a bordo'), findsNothing);
         }
       }
+    },
+  );
+
+  testWidgets(
+    'UX-2C: minimizable trip panel, floating taximeter overlay, dynamic padding & online toggle animation',
+    (WidgetTester tester) async {
+      final minPadding = computeDriverMapCameraPadding(
+        hasActiveTrip: true,
+        hasIncomingOrder: false,
+        screenHeight: 800,
+        isTripSheetMinimized: true,
+        hasFloatingTaximeter: true,
+      );
+      expect(minPadding.bottom, 196.0);
+      expect(minPadding.top, greaterThanOrEqualTo(220.0));
+
+      const activeTrip = Trip(
+        id: 'trip-ux2c',
+        passengerId: 'pas-1',
+        driverId: 'drv-1',
+        localityId: 'belen',
+        status: TripStatus.accepted,
+        originAddress: 'Plaza Belén',
+        originPoint: GeoPoint(lat: -27.6514, lng: -67.0286),
+        destAddress: 'Hospital Belén',
+        destPoint: GeoPoint(lat: -27.6480, lng: -67.0240),
+        isRoundTrip: false,
+        waitMinutes: null,
+        scheduledFor: null,
+        cancelReason: null,
+        cancelledBy: null,
+        acceptedAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: null,
+      );
+
+      var closedOverlay = false;
+      var onlineState = false;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: TaxiyaTheme.light,
+            home: StatefulBuilder(
+              builder: (BuildContext context, StateSetter setLocal) {
+                return Scaffold(
+                  body: ListView(
+                    padding: const EdgeInsets.all(12),
+                    children: [
+                      DriverFloatingTaximeterOverlay(
+                        onClose: () => closedOverlay = true,
+                      ),
+                      const SizedBox(height: 12),
+                      DriverActiveTripPanel(
+                        trip: activeTrip,
+                        passengerProfile: null,
+                        driverLocation: null,
+                        pendingSyncCount: 0,
+                        busy: false,
+                        onAdvanceStatus: (_) {},
+                        onLongWaitChoiceWait: () {},
+                        onLongWaitChoiceRelease: () {},
+                        onOpenChat: () {},
+                        onNavigate: () {},
+                        onOpenTaximeter: () {},
+                        onPanic: () {},
+                        onCancel: () {},
+                      ),
+                      const SizedBox(height: 12),
+                      DriverOnlineToggleButton(
+                        isOnline: onlineState,
+                        busy: false,
+                        onTap: () => setLocal(() => onlineState = !onlineState),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Cápsula digital flotante: dígitos ámbar + botones compactos + engranaje -> hoja de tarifas.
+      expect(find.text('DETENIDO'), findsOneWidget);
+      expect(find.text('Iniciar'), findsOneWidget);
+      expect(find.text('Reiniciar'), findsOneWidget);
+      await tester.tap(find.byTooltip('Configurar tarifas locales'));
+      await tester.pumpAndSettle();
+      expect(find.text('Valores de ordenanza local'), findsOneWidget);
+      await tester.tap(find.text('Guardar tarifas locales'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Valores locales guardados en tu teléfono.'),
+        findsOneWidget,
+      );
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Cerrar taxímetro'));
+      await tester.pump();
+      expect(closedOverlay, isTrue);
+
+      // Panel minimizable: al minimizar oculta detalle pero conserva botón principal y Tab Bar de 5 íconos.
+      expect(find.text('Plaza Belén'), findsOneWidget);
+      expect(find.text('Voy en camino al origen'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Minimizar tarjeta'));
+      await tester.tap(find.byTooltip('Minimizar tarjeta'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plaza Belén'), findsNothing);
+      expect(find.text('Voy en camino al origen'), findsOneWidget);
+      expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('Navegar'), findsOneWidget);
+      expect(find.text('Taxímetro'), findsOneWidget);
+      expect(find.text('Pánico'), findsOneWidget);
+      expect(find.text('Cancelar'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Expandir tarjeta'));
+      await tester.pumpAndSettle();
+      expect(find.text('Plaza Belén'), findsOneWidget);
+
+      // Botón animado En línea / Fuera de línea.
+      expect(find.text('Fuera de línea · Tocá para conectarte'), findsOneWidget);
+      await tester.ensureVisible(find.byType(DriverOnlineToggleButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DriverOnlineToggleButton));
+      await tester.pumpAndSettle();
+      expect(find.text('En línea · Tocá para desconectarte'), findsOneWidget);
     },
   );
 }
